@@ -1,7 +1,7 @@
 "use client";
 
 import { ArrowLeft, Check, Gift, Minus, Plus, ShoppingBag, Sparkles, X } from "lucide-react";
-import { useCallback, useEffect, useRef, useState } from "react";
+import { useCallback, useEffect, useLayoutEffect, useRef, useState } from "react";
 import { toast } from "sonner";
 import { useCartStore } from "@/lib/cart-store";
 import { formatInr } from "@/lib/gst";
@@ -129,15 +129,52 @@ function HamperDetail({ hamper, onBack, onAdded }: { hamper: Hamper; onBack?: ()
 }
 
 /** The festive popup: hamper grid, then a detail view with contents, price and Add to basket. */
+/** Where the floating hamper button sits, so the popup can grow out of it and shrink back into it. */
+function fabTransform(panel: HTMLElement) {
+  const fab = document.querySelector<HTMLElement>("[data-hamper-fab]");
+  const p = panel.getBoundingClientRect();
+  if (!fab || !p.width) return "translate(0, 24px) scale(.92)";
+  const f = fab.getBoundingClientRect();
+  const dx = f.left + f.width / 2 - (p.left + p.width / 2);
+  const dy = f.top + f.height / 2 - (p.top + p.height / 2);
+  return `translate(${dx}px, ${dy}px) scale(${Math.max(0.06, f.width / p.width)})`;
+}
+const reducedMotion = () => window.matchMedia("(prefers-reduced-motion: reduce)").matches;
+
 export function HamperPopup({ festive, hampers, onClose, onAdded }: { festive: Festive; hampers: Hamper[]; onClose: () => void; onAdded: () => void }) {
   const [selected, setSelected] = useState<Hamper | null>(hampers.length === 1 ? hampers[0] : null);
-  useEffect(() => { const esc = (e: KeyboardEvent) => e.key === "Escape" && onClose(); addEventListener("keydown", esc); return () => removeEventListener("keydown", esc); }, [onClose]);
-  useBackClose(true, onClose);
+  const panelRef = useRef<HTMLDivElement>(null);
+  const overlayRef = useRef<HTMLDivElement>(null);
+  const closing = useRef(false);
+  // Open: the panel grows out of the hamper button.
+  useLayoutEffect(() => {
+    const panel = panelRef.current, overlay = overlayRef.current;
+    if (!panel || !overlay || reducedMotion()) return;
+    // Measure the panel at rest (a re-run must not measure a panel that is mid-animation).
+    panel.getAnimations().forEach((a) => a.cancel());
+    const grow = panel.animate([{ transform: fabTransform(panel), opacity: 0.4, borderRadius: "999px" }, { transform: "none", opacity: 1, borderRadius: "30px" }], { duration: 520, easing: "cubic-bezier(.2,.9,.25,1)" });
+    const fade = overlay.animate([{ opacity: 0 }, { opacity: 1 }], { duration: 300, easing: "ease-out" });
+    return () => { grow.cancel(); fade.cancel(); };
+  }, []);
+  // Close: the panel shrinks back into the button, then the button bounces to say "hampers live here".
+  const close = useCallback(() => {
+    const panel = panelRef.current, overlay = overlayRef.current;
+    if (closing.current) return;
+    closing.current = true;
+    const done = () => { onClose(); window.dispatchEvent(new Event("krust-hamper-landed")); };
+    if (!panel || !overlay || reducedMotion()) { done(); return; }
+    panel.getAnimations().forEach((a) => a.cancel());
+    overlay.animate([{ opacity: 1 }, { opacity: 0 }], { duration: 380, easing: "ease-in", fill: "forwards" });
+    panel.animate([{ transform: "none", opacity: 1, borderRadius: "30px" }, { transform: fabTransform(panel), opacity: 0.2, borderRadius: "999px" }], { duration: 420, easing: "cubic-bezier(.5,0,.75,0)", fill: "forwards" }).finished.then(done, done);
+  }, [onClose]);
+  useEffect(() => { const esc = (e: KeyboardEvent) => e.key === "Escape" && close(); addEventListener("keydown", esc); return () => removeEventListener("keydown", esc); }, [close]);
+  useBackClose(true, close);
   return (
-    <div className="fixed inset-0 z-[70] grid place-items-center bg-ink/55 p-3 backdrop-blur-sm sm:p-6" role="dialog" aria-modal="true" aria-label={festive.title || themeOf(festive.theme).defaultTitle}>
-      <button onClick={onClose} className="absolute inset-0 cursor-default" aria-label="Close" />
-      <div className="reveal relative max-h-[92vh] w-full max-w-4xl overflow-y-auto rounded-[30px] border-[3px] border-(--fest-gold) bg-cream shadow-[0_40px_100px_-30px_rgba(0,0,0,.6)]">
-        <div className="sticky top-0 z-20 flex h-0 justify-end"><button onClick={onClose} aria-label="Close" className="mr-3 mt-3 flex h-11 shrink-0 items-center gap-1.5 rounded-full bg-white pl-3 pr-4 text-sm font-extrabold text-ink shadow-lg ring-2 ring-(--fest-gold) transition hover:bg-blush sm:h-12"><X size={20} strokeWidth={2.6} /> Close</button></div>
+    <div className="fixed inset-0 z-[70] grid place-items-center p-3 sm:p-6" role="dialog" aria-modal="true" aria-label={festive.title || themeOf(festive.theme).defaultTitle}>
+      <div ref={overlayRef} className="absolute inset-0 bg-ink/55 backdrop-blur-sm" />
+      <button onClick={close} className="absolute inset-0 cursor-default" aria-label="Close" />
+      <div ref={panelRef} className="relative max-h-[92vh] w-full max-w-4xl overflow-y-auto rounded-[30px] border-[3px] border-(--fest-gold) bg-cream shadow-[0_40px_100px_-30px_rgba(0,0,0,.6)] will-change-transform">
+        <div className="sticky top-0 z-20 flex h-0 justify-end"><button onClick={close} aria-label="Close" className="mr-3 mt-3 flex h-11 shrink-0 items-center gap-1.5 rounded-full bg-white pl-3 pr-4 text-sm font-extrabold text-ink shadow-lg ring-2 ring-(--fest-gold) transition hover:bg-blush sm:h-12"><X size={20} strokeWidth={2.6} /> Close</button></div>
         <div className="relative overflow-hidden festive-banner px-6 py-7 text-white sm:px-9">
           <div className="pointer-events-none absolute inset-0 opacity-40" style={{ backgroundImage: "radial-gradient(circle at 15% 30%, var(--fest-gold) 0 2px, transparent 3px), radial-gradient(circle at 80% 20%, #fff 0 1.5px, transparent 2.5px), radial-gradient(circle at 60% 80%, var(--fest-gold) 0 2px, transparent 3px), radial-gradient(circle at 35% 75%, #fff 0 1.5px, transparent 2.5px)", backgroundSize: "120px 90px" }} />
           <p className="relative flex items-center gap-2 text-[11px] font-extrabold uppercase tracking-[.28em] text-(--fest-gold)"><Gift size={14} /> {themeOf(festive.theme).kind === "season" ? "Seasonal hampers" : "Festive hampers"}</p>
@@ -147,7 +184,7 @@ export function HamperPopup({ festive, hampers, onClose, onAdded }: { festive: F
         <div className="p-5 sm:p-8">
           {selected ? <HamperDetail hamper={selected} onBack={hampers.length > 1 ? () => setSelected(null) : undefined} onAdded={onAdded} />
             : <div className="grid grid-cols-2 gap-3 sm:gap-5 md:grid-cols-3">{hampers.map((h) => <HamperCard key={h.id} hamper={h} onOpen={() => setSelected(h)} />)}</div>}
-          <button onClick={onClose} className="mx-auto mt-6 block rounded-full px-6 py-3 text-sm font-bold text-cocoa underline-offset-4 hover:text-krust hover:underline">Maybe later, continue shopping</button>
+          <button onClick={close} className="mx-auto mt-6 block rounded-full px-6 py-3 text-sm font-bold text-cocoa underline-offset-4 hover:text-krust hover:underline">Maybe later, continue shopping</button>
         </div>
       </div>
     </div>
@@ -213,9 +250,35 @@ export function FestiveLayer({ festive, hampers, open, setOpen, focus, setFocus,
       {(theme.id === "diwali" || theme.id === "newyear") && <Fireworks burst={1} seconds={2.4} colors={theme.colors} />}
       {theme.id === "diwali" && <div className="absolute inset-x-0 bottom-[6vh] flex justify-around px-4">{[0, 1, 2, 3, 4, 5].map((i) => <span key={i} className={`intro-rise ${i % 2 ? "max-sm:hidden" : ""}`} style={{ animationDelay: `${i * 120}ms` }}><Diya size={72} delay={i * 150} /></span>)}</div>}
     </ScrollIntro>}
-    {live && <button onClick={() => { setFocus(null); setOpen(true); celebrate(); }} aria-label={`Open ${theme.hamperLabel}`} className={`pulse-ring festive-banner fixed left-4 z-40 flex h-14 ${raised ? "bottom-28" : "bottom-6"} items-center gap-2 rounded-full border-2 border-(--fest-gold) pl-4 pr-5 text-sm font-extrabold text-white shadow-xl transition-all hover:scale-105 sm:left-6`}><Gift size={20} /> <span className="hidden sm:inline">{theme.hamperLabel}</span></button>}
+    {live && <HamperFab label={theme.hamperLabel} raised={raised} onOpen={() => { setFocus(null); setOpen(true); celebrate(); }} />}
     {live && open && <HamperPopup key={focus?.id ?? "all"} festive={festive} hampers={focus ? [focus] : hampers} onClose={close} onAdded={() => { celebrate(); close(); }} />}
   </>;
+}
+
+/**
+ * The floating hamper button. The popup grows out of it and shrinks back into it; when it lands the
+ * button bounces and, the first time in a visit, shows a short tip so customers know where hampers are.
+ */
+function HamperFab({ label, raised, onOpen }: { label: string; raised: boolean; onOpen: () => void }) {
+  const [landed, setLanded] = useState(0);
+  const [tip, setTip] = useState(false);
+  useEffect(() => {
+    let hide = 0;
+    const onLand = () => {
+      setLanded((n) => n + 1);
+      let seen = false;
+      try { seen = sessionStorage.getItem("krust-hamper-tip") === "1"; sessionStorage.setItem("krust-hamper-tip", "1"); } catch { /* storage blocked */ }
+      if (!seen) { setTip(true); clearTimeout(hide); hide = window.setTimeout(() => setTip(false), 4200); }
+    };
+    addEventListener("krust-hamper-landed", onLand);
+    return () => { removeEventListener("krust-hamper-landed", onLand); clearTimeout(hide); };
+  }, []);
+  return <div className={`fixed left-4 z-40 transition-all sm:left-6 ${raised ? "bottom-28" : "bottom-6"}`}>
+    {tip && <div role="status" className="hamper-tip absolute bottom-full left-0 mb-3 w-max max-w-[220px] rounded-2xl bg-ink px-3.5 py-2 text-xs font-bold text-white shadow-xl">🎁 Your hampers live here. Tap any time to view them.<span className="absolute -bottom-1.5 left-6 h-3 w-3 rotate-45 bg-ink" /></div>}
+    <button key={landed} data-hamper-fab onClick={onOpen} aria-label={`Open ${label}`} className={`pulse-ring festive-banner flex h-12 items-center gap-2 rounded-full border-2 border-(--fest-gold) pl-3.5 pr-4 text-sm font-extrabold text-white shadow-xl transition-transform hover:scale-105 sm:h-14 sm:pl-4 sm:pr-5 ${landed ? "fab-land" : ""}`}>
+      <Gift size={20} className="fab-gift" /> <span className="sm:hidden">Hampers</span><span className="hidden sm:inline">{label}</span>
+    </button>
+  </div>;
 }
 
 // ---------- More festive decoration ----------

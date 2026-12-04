@@ -1,19 +1,19 @@
 "use client";
 
 import Link from "next/link";
-import { Gift, Sparkles, Activity, Copy, ArrowDown, ArrowLeft, ArrowUp, BadgeIndianRupee, Bell, Check, ChevronRight, CircleDollarSign, ClipboardList, Download, Eye, EyeOff, FileClock, FileText, ImageIcon, KeyRound, LayoutDashboard, LockKeyhole, LogOut, Menu, Package, Pencil, Plus, Receipt, RefreshCw, RotateCcw, Search, Settings, Share2, ShieldCheck, ShoppingBag, Star, Tags, Trash2, Upload, UserPlus, Users, X } from "lucide-react";
+import { Gift, MapPin, Sparkles, Activity, Copy, ArrowDown, ArrowLeft, ArrowUp, BadgeIndianRupee, Bell, Check, ChevronRight, CircleDollarSign, ClipboardList, Download, Eye, EyeOff, FileClock, FileText, ImageIcon, KeyRound, LayoutDashboard, LockKeyhole, LogOut, Menu, Package, Pencil, Plus, Receipt, RefreshCw, RotateCcw, Search, Settings, Share2, ShieldCheck, ShoppingBag, Star, Tags, Trash2, Upload, UserPlus, Users, X } from "lucide-react";
 import { FormEvent, useEffect, useMemo, useRef, useState } from "react";
 import { toast } from "sonner";
 import { useAppStore } from "@/lib/app-store";
 import { calculateInclusiveGst, formatInr } from "@/lib/gst";
-import { ORDER_STATUSES, PAYMENT_STATUSES, ROLE_LABELS, ROLE_TABS, type AdminRole, type AdminTab, type AdminUser, type AuditEntry, galleryOf, MAX_PHOTOS, type CarouselSlide, type Faq, type Festive, type Hamper, type StoreOrder, type TeamMember, type Testimonial } from "@/lib/store-core";
+import { ORDER_STATUSES, PAYMENT_STATUSES, ROLE_LABELS, ROLE_TABS, type AdminRole, type AdminTab, type AdminUser, type AuditEntry, galleryOf, MAX_PHOTOS, type CarouselSlide, type Faq, type Festive, type Hamper, type StoreLocation, MAX_LOCATIONS, type StoreOrder, type TeamMember, type Testimonial } from "@/lib/store-core";
 import type { Product, Variant } from "@/lib/types";
 import { downloadXlsx } from "@/lib/xlsx";
 import { socialIcons, socialLabels } from "./social-icons";
 import { FESTIVE_THEME_IDS, FESTIVE_THEMES, type FestiveThemeId, themeOf, themeStyle } from "@/lib/festive-themes";
 
 type Tab = AdminTab;
-const nav: Array<[Tab, typeof LayoutDashboard]> = [["Overview", LayoutDashboard], ["Visitors", Eye], ["Orders", ClipboardList], ["Recycle bin", Trash2], ["Products", Package], ["Categories", Tags], ["Hampers", Gift], ["GST", Receipt], ["Customers & payments", Users], ["Content studio", ImageIcon], ["Social links", Share2], ["Settings", Settings], ["Admin users", ShieldCheck], ["History", FileClock]];
+const nav: Array<[Tab, typeof LayoutDashboard]> = [["Overview", LayoutDashboard], ["Visitors", Eye], ["Orders", ClipboardList], ["Recycle bin", Trash2], ["Products", Package], ["Categories", Tags], ["Hampers", Gift], ["GST", Receipt], ["Customers & payments", Users], ["Content studio", ImageIcon], ["Social links", Share2], ["Locations", MapPin], ["Settings", Settings], ["Admin users", ShieldCheck], ["History", FileClock]];
 const POLL_MS = 15000;
 
 export function AdminDashboard() {
@@ -78,6 +78,7 @@ export function AdminDashboard() {
         {tab === "Customers & payments" && <Customers />}
         {tab === "Content studio" && <ContentStudio />}
         {tab === "Social links" && <SocialLinksPanel />}
+        {tab === "Locations" && <LocationsPanel />}
         {tab === "Settings" && <StoreSettingsPanel />}
         {tab === "Admin users" && <AdminUsers />}
         {tab === "History" && <History />}
@@ -687,6 +688,38 @@ function HamperEditor({ hamper, onClose }: { hamper: Hamper; onClose: () => void
 }
 
 // ---------- social, settings, admins, history ----------
+
+/** Dev admin: up to 4 store locations for the site footer, and the link behind the store button above WhatsApp. */
+function LocationsPanel() {
+  const config = useAppStore((s) => s.config);
+  const run = useDispatch();
+  const blank = (): StoreLocation => ({ id: "", name: "", address: "", phone: "", mapUrl: "" });
+  const [list, setList] = useState<StoreLocation[]>(config.locations?.length ? config.locations : [blank()]);
+  const [storeMapUrl, setStoreMapUrl] = useState(config.storeMapUrl ?? "");
+  const update = (i: number, patch: Partial<StoreLocation>) => setList(list.map((l, j) => (j === i ? { ...l, ...patch } : l)));
+  return <div className="max-w-3xl">
+    <Header title="Locations" copy={`Add up to ${MAX_LOCATIONS} store locations. They are listed at the bottom of the site with a Directions link. A location left empty is not shown.`} />
+    <form onSubmit={(e) => { e.preventDefault(); void run({ type: "locations.update", locations: list, storeMapUrl }, "Locations saved"); }} className="mt-6 space-y-4">
+      {list.map((l, i) => <div key={i} className="rounded-2xl border border-petal bg-white p-4">
+        <div className="mb-3 flex items-center justify-between"><p className="flex items-center gap-2 text-sm font-extrabold"><span className="grid h-7 w-7 place-items-center rounded-full bg-blush text-krust"><MapPin size={14} /></span>Location {i + 1}</p>
+          <button type="button" onClick={() => setList(list.filter((_, j) => j !== i))} aria-label={`Remove location ${i + 1}`} className="grid h-8 w-8 place-items-center rounded-lg bg-ink text-white"><Trash2 size={13} /></button></div>
+        <div className="grid gap-3 sm:grid-cols-2">
+          <Field label="Name" value={l.name} maxLength={60} onChange={(e) => update(i, { name: e.target.value })} placeholder="Krust Guindy" />
+          <Field label="Phone (optional)" value={l.phone} maxLength={20} onChange={(e) => update(i, { phone: e.target.value })} placeholder="98404 77330" />
+          <label className="sm:col-span-2"><span className="label">Address</span><textarea value={l.address} maxLength={240} rows={2} onChange={(e) => update(i, { address: e.target.value })} className="input h-auto py-2" placeholder="Street, area, city, pincode" /></label>
+          <div className="sm:col-span-2"><Field label="Google Maps link" value={l.mapUrl} maxLength={500} onChange={(e) => update(i, { mapUrl: e.target.value.trim() })} placeholder="https://maps.app.goo.gl/…" /></div>
+        </div>
+      </div>)}
+      {list.length < MAX_LOCATIONS && <button type="button" onClick={() => setList([...list, blank()])} className="action secondary"><Plus size={15} /> Add location ({list.length}/{MAX_LOCATIONS})</button>}
+      <div className="rounded-2xl border border-petal bg-white p-4">
+        <p className="mb-1 text-sm font-extrabold">Store button</p>
+        <p className="mb-3 text-xs text-cocoa">A small store icon above the WhatsApp button opens this map link. Leave it blank to use the first location&apos;s map link; with no link at all the button is hidden.</p>
+        <Field label="Store location link" value={storeMapUrl} maxLength={500} onChange={(e) => setStoreMapUrl(e.target.value.trim())} placeholder="https://maps.app.goo.gl/…" />
+      </div>
+      <button className="action"><Check size={15} /> Save locations</button>
+    </form>
+  </div>;
+}
 
 function SocialLinksPanel() {
   const links = useAppStore((s) => s.config.socialLinks);

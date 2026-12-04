@@ -2,7 +2,7 @@
 
 import Link from "next/link";
 import { useRouter } from "next/navigation";
-import { CakeSlice, Coffee, Cookie, Croissant, Gift, Hamburger, Layers, Pizza, Wheat, ArrowLeft, ArrowRight, Award, Check, ChefHat, ChevronDown, Clock3, Leaf, Mail, MapPin, Menu, Minus, PackageCheck, Phone, Plus, Quote, Search, ShieldCheck, Trash2, ShoppingBag, Sparkles, Star, Truck, UserRound, CreditCard, Download, Loader2, X } from "lucide-react";
+import { CakeSlice, Coffee, Cookie, Croissant, Gift, Hamburger, Layers, Pizza, Wheat, ArrowLeft, ArrowRight, Award, Check, ChefHat, ChevronDown, Clock3, Leaf, Mail, MapPin, Menu, Minus, PackageCheck, Phone, Plus, Quote, Search, ShieldCheck, Trash2, ShoppingBag, Sparkles, Star, Store, Truck, UserRound, CreditCard, Download, Loader2, X } from "lucide-react";
 import { createContext, FormEvent, type MouseEvent, useContext, useEffect, useMemo, useState, useSyncExternalStore } from "react";
 import { toast } from "sonner";
 import { calculateInclusiveGst, formatInr } from "@/lib/gst";
@@ -12,12 +12,12 @@ import { useCustomerStore } from "@/lib/customer-store";
 import { payOnline } from "@/lib/razorpay-client";
 import { downloadReceiptFor } from "@/lib/receipt-pdf";
 import { galleryOf, sellableCatalog, type CarouselSlide, type Hamper, type PublicConfig } from "@/lib/store-core";
-import { FestiveLayer, HamperSection } from "./festive";
+import { FestiveLayer } from "./festive";
 import { isFestiveThemeId, themeOf, themeStyle } from "@/lib/festive-themes";
 import { setEffectsOn, useEffectsOn } from "@/lib/effects-pref";
 import { FestiveBanner } from "./festive-banner";
 import type { Product } from "@/lib/types";
-import { AccountContent, AccountSheet, GoogleButton } from "./customer-account";
+import { AccountContent, AccountSheet, SignInPanel } from "./customer-account";
 import { PhotoCarousel } from "./photo-carousel";
 import { useBackClose } from "@/lib/use-back-close";
 import { socialIcons, socialLabels, WhatsAppIcon } from "./social-icons";
@@ -104,6 +104,7 @@ function StorefrontPage({ page, initialCategory, productId }: { page: StorePage;
   const [category, setCategory] = useState(initialCategory ?? "All");
   const [search, setSearch] = useState("");
   const [menuOpen, setMenuOpen] = useState(false);
+  const [searchOpen, setSearchOpen] = useState(false);
   const mounted = useHydrated();
   const checkoutOpen = useCartStore((state) => state.checkoutOpen);
   const setCheckoutOpen = useCartStore((state) => state.setCheckoutOpen);
@@ -111,13 +112,17 @@ function StorefrontPage({ page, initialCategory, productId }: { page: StorePage;
   const [hamperOpen, setHamperOpen] = useState(false);
   const [hamperFocus, setHamperFocus] = useState<Hamper | null>(null);
   const liveHampers = config.festive.enabled ? config.hampers.filter((h) => h.active) : [];
-  const openHamper = (h: Hamper) => { setHamperFocus(h); setHamperOpen(true); };
+  const openHampers = () => { setHamperFocus(null); setHamperOpen(true); };
 
   const activeCategories = config.categories.filter((item) => item.active);
   const activeNames = new Set(activeCategories.map((item) => item.name));
   const visible = config.products.filter((p) => p.active !== false && activeNames.has(p.category));
   const filtered = visible.filter((p) => (category === "All" || p.category === category) && `${p.name} ${p.description} ${p.category}`.toLowerCase().includes(search.toLowerCase()));
   const featured = visible.filter((p) => p.featured).slice(0, 8);
+  // Under "All" with no search the grid shows 6 bakes; "View all" shows the rest.
+  const [showAll, setShowAll] = useState(false);
+  const limited = category === "All" && !search.trim() && !showAll;
+  const shown = limited ? filtered.slice(0, 6) : filtered;
   const cartItems = mounted ? items : 0;
   useScrollReveal(`${category}|${search}|${config.products.length}|${mounted}`);
 
@@ -142,6 +147,7 @@ function StorefrontPage({ page, initialCategory, productId }: { page: StorePage;
           </nav>
           <div className="flex shrink-0 items-center gap-1.5 sm:gap-2">
             <SocialRow links={socialLinks} className="hidden 2xl:flex" small />
+            <button type="button" onClick={() => setSearchOpen(true)} aria-label="Search and filter products" className="grid h-10 w-10 shrink-0 place-items-center rounded-full border border-petal bg-white text-ink transition hover:border-krust hover:text-krust sm:h-11 sm:w-11"><Search size={18} /></button>
             <span className="hidden sm:contents"><MyOrdersButton /></span>
             <AccountButton />
             <button onClick={() => setCheckoutOpen(true)} aria-label="Open basket" className="relative flex h-10 items-center gap-1.5 rounded-full bg-krust px-3 text-sm sm:h-11 sm:gap-2 sm:px-5 font-semibold text-white shadow-[0_10px_26px_color-mix(in_srgb,var(--krust-red)_28%,transparent)] transition hover:bg-krust-deep">
@@ -153,7 +159,7 @@ function StorefrontPage({ page, initialCategory, productId }: { page: StorePage;
         </div>
         {menuOpen && <nav className="fade-in max-h-[calc(100dvh-4rem)] overflow-y-auto border-t border-petal bg-cream px-3 pb-5 pt-2 text-[15px] font-semibold sm:px-5 xl:hidden"><div className="mx-auto flex max-w-[1440px] flex-col">{NAV.map(([href, label]) => <a key={href} href={href} onClick={() => setMenuOpen(false)} className={`flex min-h-12 items-center justify-between rounded-xl px-3 transition hover:bg-blush ${isActive(href) ? "bg-blush text-krust" : "text-ink"}`}>{label}<ArrowRight size={15} className="opacity-40" /></a>)}<div className="mt-3 border-t border-petal px-3 pt-4"><SocialRow links={socialLinks} small /></div></div></nav>}
       </header>
-      <FestiveBanner theme={theme} title={config.festive.title || theme.defaultTitle} subtitle={config.festive.subtitle || theme.defaultSubtitle} ctaHref={liveHampers.length ? (page === "home" || page === "shop" ? "#hampers" : "/shop#hampers") : page === "shop" ? "#menu" : "/shop"} ctaLabel={liveHampers.length ? `Shop ${theme.hamperLabel.toLowerCase()}` : "Shop now"} corner={mounted && config.festive.fireworks ? <EffectsSwitch on={effectsOn} /> : undefined} />
+      <FestiveBanner theme={theme} title={config.festive.title || theme.defaultTitle} subtitle={config.festive.subtitle || theme.defaultSubtitle} onCta={liveHampers.length ? openHampers : undefined} ctaHref={page === "shop" ? "#menu" : "/shop"} ctaLabel={liveHampers.length ? `View ${theme.hamperLabel.toLowerCase()}` : "Shop now"} corner={mounted && config.festive.fireworks ? <EffectsSwitch on={effectsOn} /> : undefined} />
 
       {page === "home" ? <Hero /> : page === "product" ? null : <PageBanner page={page} />}
 
@@ -195,7 +201,6 @@ function StorefrontPage({ page, initialCategory, productId }: { page: StorePage;
 
       </>}
 
-      {(page === "home" || page === "shop") && liveHampers.length > 0 && <HamperSection festive={config.festive} hampers={liveHampers} onOpen={openHamper} />}
 
       {(page === "home" || page === "shop") && featured.length > 0 && <section className="mx-auto max-w-[1440px] px-5 pt-20 lg:px-10 lg:pt-24">
         <SectionHeading eyebrow="Bestsellers" title="The ones they come back for" />
@@ -213,8 +218,9 @@ function StorefrontPage({ page, initialCategory, productId }: { page: StorePage;
           {["All", ...activeCategories.map((c) => c.name)].map((item) => <button key={item} onClick={() => setCategory(item)} className={`shrink-0 rounded-full border px-5 py-2.5 text-[13px] font-semibold transition ${category === item ? "border-krust bg-krust text-white shadow-[0_8px_20px_color-mix(in_srgb,var(--krust-red)_25%,transparent)]" : "border-petal bg-white text-cocoa hover:border-krust hover:text-krust"}`}>{item}</button>)}
         </div>
         <div className="mt-8 grid grid-cols-2 gap-3 sm:gap-5 xl:grid-cols-3 2xl:grid-cols-4">
-          {filtered.map((product, i) => <div key={product.id} data-reveal style={{ "--reveal-delay": `${(i % 4) * 60}ms` } as React.CSSProperties}><ProductCard product={product} /></div>)}
+          {shown.map((product, i) => <div key={product.id} data-reveal style={{ "--reveal-delay": `${(i % 4) * 60}ms` } as React.CSSProperties}><ProductCard product={product} /></div>)}
         </div>
+        {limited && filtered.length > 6 && <div className="mt-8 text-center"><button type="button" onClick={() => setShowAll(true)} className="inline-flex items-center gap-2 rounded-full border-2 border-krust bg-white px-6 py-3 text-sm font-bold text-krust transition hover:bg-krust hover:text-white">View all {filtered.length} products <ArrowRight size={15} /></button></div>}
         {filtered.length === 0 && <div className="mt-8 rounded-3xl border border-dashed border-petal py-20 text-center text-sm text-cocoa">Nothing matched that search. Try another bake.</div>}
       </section>}
 
@@ -226,16 +232,26 @@ function StorefrontPage({ page, initialCategory, productId }: { page: StorePage;
 
       <section className="mx-auto max-w-[1440px] px-5 py-20 lg:px-10 lg:py-28">
         <SectionHeading eyebrow="How it works" title="From our oven to your table" center />
-        <div className="mt-12 grid gap-5 sm:grid-cols-2 lg:grid-cols-4">
-          {([[ShoppingBag, "Pick your bakes", "Browse today's menu and add favourites to your basket."], [Clock3, "Choose a date", "Pick the delivery day that suits you."], [ChefHat, "We bake fresh", "Your order is baked and packed the same morning."], [Truck, "Doorstep delivery", "Delivered warm with a GST invoice for every order."]] as const).map(([Icon, title, copy], i) => (
-            <div key={title} data-reveal style={{ "--reveal-delay": `${i * 90}ms` } as React.CSSProperties} className="lift relative rounded-[26px] border border-petal bg-white p-7">
-              <span className="font-display absolute right-6 top-5 text-5xl text-petal">0{i + 1}</span>
-              <span className="grid h-12 w-12 place-items-center rounded-2xl bg-blush text-krust"><Icon size={21} /></span>
-              <p className="mt-6 font-display text-2xl">{title}</p>
-              <p className="mt-2 text-sm leading-6 text-cocoa">{copy}</p>
-            </div>
+        <ol className="mx-auto mt-10 max-w-md lg:mt-14 lg:grid lg:max-w-none lg:grid-cols-4 lg:gap-6">
+          {([[ShoppingBag, "Pick your bakes", "Browse today's menu and add favourites to your basket."], [Clock3, "Choose a date", "Pick the delivery day that suits you."], [ChefHat, "We bake fresh", "Your order is baked and packed the same morning."], [Truck, "Doorstep delivery", "Delivered warm with a GST invoice for every order."]] as const).map(([Icon, title, copy], i, all) => (
+            <li key={title} data-reveal style={{ "--reveal-delay": `${i * 120}ms` } as React.CSSProperties} className="relative flex gap-4 pb-6 last:pb-0 lg:flex-col lg:items-center lg:pb-0 lg:text-center">
+              {i < all.length - 1 && <>
+                {/* phones: a dashed line down to the next step */}
+                <span aria-hidden="true" className="absolute bottom-0 left-6 top-12 w-0.5 -translate-x-1/2 bg-[repeating-linear-gradient(to_bottom,var(--krust-petal)_0_6px,transparent_6px_11px)] lg:hidden" />
+                {/* desktop: a dashed arrow across to the next step */}
+                <span aria-hidden="true" className="absolute left-[calc(50%+44px)] top-8 hidden w-[calc(100%-64px)] items-center lg:flex"><span className="h-0.5 flex-1 bg-[repeating-linear-gradient(to_right,var(--krust-petal)_0_8px,transparent_8px_14px)]" /><ArrowRight size={18} className="-ml-1 shrink-0 text-krust" /></span>
+              </>}
+              <span className="relative z-10 grid h-12 w-12 shrink-0 place-items-center rounded-full bg-krust text-white shadow-[0_10px_24px_color-mix(in_srgb,var(--krust-red)_30%,transparent)] ring-4 ring-cream lg:h-16 lg:w-16">
+                <Icon size={20} />
+                <span className="absolute -right-1 -top-1 grid h-5 w-5 place-items-center rounded-full bg-white text-[10px] font-extrabold text-krust ring-1 ring-petal lg:h-6 lg:w-6 lg:text-[11px]">{i + 1}</span>
+              </span>
+              <div className="lift min-w-0 flex-1 rounded-2xl border border-petal bg-white px-4 py-3.5 lg:mt-5 lg:w-full lg:px-6 lg:py-6">
+                <p className="font-display text-lg leading-tight lg:text-2xl">{title}</p>
+                <p className="mt-1 text-sm leading-6 text-cocoa lg:mt-2">{copy}</p>
+              </div>
+            </li>
           ))}
-        </div>
+        </ol>
       </section>
 
       <Reviews />
@@ -263,7 +279,7 @@ function StorefrontPage({ page, initialCategory, productId }: { page: StorePage;
 
       <Footer />
 
-      {socialLinks.whatsapp && <WhatsAppFab href={socialLinks.whatsapp} raised={cartItems > 0} />}
+      <WhatsAppFab href={socialLinks.whatsapp} storeHref={config.storeMapUrl || config.locations?.find((l) => l.mapUrl)?.mapUrl || ""} raised={cartItems > 0} />
 
       {cartItems > 0 && <div className="reveal fixed inset-x-0 bottom-0 z-40 border-t-2 border-krust bg-white/95 px-4 py-3 shadow-[0_-18px_50px_color-mix(in_srgb,var(--krust-red)_14%,transparent)] backdrop-blur-xl">
         <div className="mx-auto flex max-w-[1100px] items-center justify-between gap-3 sm:gap-4">
@@ -273,11 +289,64 @@ function StorefrontPage({ page, initialCategory, productId }: { page: StorePage;
         </div>
       </div>}
       {checkoutOpen && <CheckoutSheet onClose={() => setCheckoutOpen(false)} />}
+      {searchOpen && <SearchPanel products={visible} categories={activeCategories.map((c) => c.name)} onClose={() => setSearchOpen(false)} />}
       <FestiveLayer festive={config.festive} hampers={liveHampers} open={hamperOpen} setOpen={setHamperOpen} focus={hamperFocus} setFocus={setHamperFocus} raised={cartItems > 0} />
       {previewTheme && <div className="fixed bottom-24 left-1/2 z-[85] flex max-w-[calc(100vw-2rem)] -translate-x-1/2 items-center gap-3 rounded-full bg-ink/90 py-2 pl-4 pr-2 text-xs font-bold text-white shadow-2xl backdrop-blur"><span className="truncate">Previewing {theme.emoji} {theme.label} · only you see this</span><a href={typeof window === "undefined" ? "/" : window.location.pathname} className="shrink-0 rounded-full bg-white px-3 py-1.5 text-ink">Exit</a></div>}
       <AccountSheetHost clientId={settings.googleClientId} online={!!config.payments?.razorpay} />
     </main>
   );
+}
+
+const PRICE_RANGES: Array<[string, number, number]> = [["Any price", 0, Infinity], ["Under ₹100", 0, 99.99], ["₹100 – ₹250", 100, 250], ["₹250 – ₹500", 250.01, 500], ["Above ₹500", 500.01, Infinity]];
+const SORTS = ["Relevance", "Price: low to high", "Price: high to low", "Name: A to Z"] as const;
+const fromPrice = (p: Product) => Math.min(...p.variants.map((v) => v.price));
+
+/** Header search: type to search, filter by category, price and eggless, and sort; add to basket from the results. */
+function SearchPanel({ products, categories, onClose }: { products: Product[]; categories: string[]; onClose: () => void }) {
+  const [query, setQuery] = useState("");
+  const [category, setCategory] = useState("All");
+  const [range, setRange] = useState(0);
+  const [eggless, setEggless] = useState(false);
+  const [sort, setSort] = useState<(typeof SORTS)[number]>("Relevance");
+  useBackClose(true, onClose);
+  useEffect(() => { const esc = (e: KeyboardEvent) => e.key === "Escape" && onClose(); addEventListener("keydown", esc); return () => removeEventListener("keydown", esc); }, [onClose]);
+  const results = useMemo(() => {
+    const words = query.toLowerCase().split(/\s+/).filter(Boolean);
+    const [, min, max] = PRICE_RANGES[range];
+    const list = products.filter((p) => {
+      const hay = `${p.name} ${p.description} ${p.category}`.toLowerCase();
+      // A product counts if any of its sizes falls in the chosen price range.
+      return words.every((w) => hay.includes(w)) && (category === "All" || p.category === category) && (!eggless || p.eggless) && p.variants.some((v) => v.price >= min && v.price <= max);
+    });
+    if (sort === "Price: low to high") list.sort((a, b) => fromPrice(a) - fromPrice(b));
+    else if (sort === "Price: high to low") list.sort((a, b) => fromPrice(b) - fromPrice(a));
+    else if (sort === "Name: A to Z") list.sort((a, b) => a.name.localeCompare(b.name));
+    return list;
+  }, [products, query, category, range, eggless, sort]);
+  const filtered = category !== "All" || range > 0 || eggless || sort !== "Relevance";
+  const chip = (on: boolean) => `shrink-0 rounded-full border px-3.5 py-1.5 text-xs font-bold transition ${on ? "border-krust bg-krust text-white" : "border-petal bg-white text-cocoa hover:border-krust hover:text-krust"}`;
+  return <div className="fixed inset-0 z-50 flex justify-center bg-ink/40 backdrop-blur-sm" role="dialog" aria-modal="true" aria-label="Search products">
+    <button onClick={onClose} className="absolute inset-0 cursor-default" aria-label="Close search" />
+    <div className="fade-in relative flex h-full w-full max-w-5xl flex-col overflow-hidden bg-cream shadow-2xl sm:mt-6 sm:h-[calc(100%-3rem)] sm:rounded-[28px]">
+      <div className="border-b border-petal bg-cream/95 px-4 pb-3 pt-4 backdrop-blur sm:px-6">
+        <div className="flex items-center gap-2">
+          <label className="flex h-12 flex-1 items-center gap-3 rounded-full border-2 border-petal bg-white px-4 focus-within:border-krust"><Search size={18} className="shrink-0 text-cocoa" /><input autoFocus value={query} onChange={(e) => setQuery(e.target.value)} placeholder="Search breads, cakes, cookies…" className="min-w-0 flex-1 bg-transparent text-sm outline-none placeholder:text-cocoa/60" />{query && <button type="button" onClick={() => setQuery("")} aria-label="Clear search" className="text-cocoa hover:text-krust"><X size={16} /></button>}</label>
+          <button type="button" onClick={onClose} aria-label="Close" className="grid h-12 w-12 shrink-0 place-items-center rounded-full border border-petal bg-white"><X size={18} /></button>
+        </div>
+        <div className="no-scrollbar mt-3 flex gap-2 overflow-x-auto pb-1">{["All", ...categories].map((c) => <button key={c} type="button" onClick={() => setCategory(c)} className={chip(category === c)}>{c}</button>)}</div>
+        <div className="no-scrollbar mt-2 flex items-center gap-2 overflow-x-auto pb-1">
+          {PRICE_RANGES.map(([label], i) => <button key={label} type="button" onClick={() => setRange(i)} className={chip(range === i)}>{label}</button>)}
+          <button type="button" onClick={() => setEggless(!eggless)} aria-pressed={eggless} className={chip(eggless)}><Leaf size={12} className="mr-1 inline" />Eggless only</button>
+          <select value={sort} onChange={(e) => setSort(e.target.value as (typeof SORTS)[number])} aria-label="Sort" className="shrink-0 rounded-full border border-petal bg-white px-3 py-1.5 text-xs font-bold text-cocoa outline-none focus:border-krust">{SORTS.map((s) => <option key={s}>{s}</option>)}</select>
+        </div>
+        <div className="mt-2 flex items-center justify-between text-[11px] font-bold text-cocoa"><span>{results.length} result{results.length === 1 ? "" : "s"}</span>{filtered && <button type="button" onClick={() => { setCategory("All"); setRange(0); setEggless(false); setSort("Relevance"); }} className="text-krust hover:underline">Clear filters</button>}</div>
+      </div>
+      <div className="flex-1 overflow-y-auto px-4 py-4 sm:px-6">
+        {results.length ? <div className="grid grid-cols-2 gap-3 sm:gap-4 lg:grid-cols-3 xl:grid-cols-4">{results.map((p) => <ProductCard key={p.id} product={p} />)}</div>
+          : <div className="mt-10 rounded-3xl border border-dashed border-petal py-16 text-center text-sm text-cocoa">Nothing matched. Try another word or clear the filters.</div>}
+      </div>
+    </div>
+  </div>;
 }
 
 /** Lets the visitor turn festive motion off (or back on); remembered in this browser. */
@@ -352,7 +421,7 @@ function mapEmbedSrc(raw: string, address: string) {
 }
 
 function Footer() {
-  const { branding, settings, socialLinks } = useConfig();
+  const { branding, settings, socialLinks, locations = [] } = useConfig();
   const tel = `tel:${branding.phone.replace(/\s/g, "")}`;
   return (
     <footer id="visit" className="border-t-4 border-krust bg-[#f7ebd0] px-5 pb-8 pt-16 text-ink lg:px-10">
@@ -375,6 +444,17 @@ function Footer() {
           </div>
         </div>
       </div>
+      {locations.length > 0 && <div className="mx-auto mt-12 max-w-[1440px]">
+        <p className="eyebrow">Our locations</p>
+        <div className="mt-4 grid gap-3 sm:grid-cols-2 lg:grid-cols-4">{locations.map((l) => <div key={l.id} className="flex flex-col rounded-2xl border border-krust/15 bg-white/70 p-4">
+          <p className="flex items-center gap-2 text-sm font-extrabold"><MapPin size={15} className="shrink-0 text-krust" />{l.name}</p>
+          {l.address && <p className="mt-1.5 text-xs font-medium leading-5 text-cocoa">{l.address}</p>}
+          <div className="mt-auto flex flex-wrap items-center gap-x-4 gap-y-1 pt-3 text-xs font-bold">
+            {l.phone && <a href={`tel:${l.phone.replace(/\s/g, "")}`} className="flex items-center gap-1 hover:text-krust"><Phone size={12} /> {l.phone}</a>}
+            {l.mapUrl && <a href={l.mapUrl} target="_blank" rel="noreferrer" className="flex items-center gap-1 text-krust hover:underline">Directions <ArrowRight size={12} /></a>}
+          </div>
+        </div>)}</div>
+      </div>}
       <div className="mx-auto mt-12 flex max-w-[1440px] flex-col gap-2 border-t border-krust/20 pt-5 text-[11px] font-semibold text-cocoa sm:flex-row sm:justify-between">
         <p>© {new Date().getFullYear()} {branding.storeName}. Made fresh in Chennai.</p>
         <nav className="flex flex-wrap gap-x-4 gap-y-1">{[["/terms", "Terms"], ["/privacy", "Privacy"], ["/refund-policy", "Refunds & cancellation"], ["/shipping-policy", "Shipping & delivery"], ["/contact", "Contact"]].map(([h, l]) => <Link key={h} href={h} className="hover:text-krust">{l}</Link>)}</nav>
@@ -385,16 +465,19 @@ function Footer() {
 }
 
 /** Floating WhatsApp button with a small connected label for bulk orders. */
-function WhatsAppFab({ href, raised }: { href: string; raised: boolean }) {
+/** Bottom-right corner: a small store-location button above the WhatsApp button (each shown only when its link is set). */
+function WhatsAppFab({ href, storeHref, raised }: { href: string; storeHref: string; raised: boolean }) {
   const [open, setOpen] = useState(true);
+  if (!href && !storeHref) return null;
   return (
     <div className={`fixed right-4 z-40 flex flex-col items-end transition-all sm:right-6 ${raised ? "bottom-28" : "bottom-6"}`}>
-      {open && <div className="reveal relative mb-3 flex items-center gap-2 rounded-full border-2 border-[#25d366] bg-white py-2 pl-4 pr-2 shadow-[0_16px_36px_-14px_rgba(37,211,102,.6)]">
+      {storeHref && <a href={storeHref} target="_blank" rel="noreferrer" aria-label="Find our store on the map" title="Find our store" className={`group mr-1.5 grid h-11 w-11 place-items-center rounded-full border-2 border-krust bg-white text-krust shadow-lg transition hover:scale-105 hover:bg-krust hover:text-white ${href ? "mb-3" : ""}`}><Store size={19} /></a>}
+      {href && open && <div className="reveal relative mb-3 flex items-center gap-2 rounded-full border-2 border-[#25d366] bg-white py-2 pl-4 pr-2 shadow-[0_16px_36px_-14px_rgba(37,211,102,.6)]">
         <a href={href} target="_blank" rel="noreferrer" className="text-[11px] font-extrabold uppercase tracking-[.14em] text-[#1a9e4b]">Bulk &amp; custom orders</a>
         <button onClick={() => setOpen(false)} aria-label="Hide label" className="grid h-6 w-6 place-items-center rounded-full text-cocoa hover:bg-cream"><X size={12} /></button>
         <span className="absolute -bottom-[9px] right-5 h-4 w-4 rotate-45 border-b-2 border-r-2 border-[#25d366] bg-white" />
       </div>}
-      <a href={href} target="_blank" rel="noreferrer" aria-label="Chat on WhatsApp for bulk and custom orders" className="pulse-ring grid h-14 w-14 place-items-center rounded-full bg-[#25d366] text-white shadow-xl transition hover:scale-105"><WhatsAppIcon size={27} /></a>
+      {href && <a href={href} target="_blank" rel="noreferrer" aria-label="Chat on WhatsApp for bulk and custom orders" className="pulse-ring grid h-14 w-14 place-items-center rounded-full bg-[#25d366] text-white shadow-xl transition hover:scale-105"><WhatsAppIcon size={27} /></a>}
     </div>
   );
 }
@@ -609,22 +692,22 @@ function StoryCarousel({ slides }: { slides: CarouselSlide[] }) {
   const slide = slides[index];
   const move = (dir: number) => setCurrent((v) => (v + dir + count) % count);
   return (
-    <section className="bg-blush/50 px-5 py-20 lg:px-10 lg:py-28" onMouseEnter={() => setPaused(true)} onMouseLeave={() => setPaused(false)}>
+    <section className="bg-blush/50 px-4 py-10 sm:px-5 sm:py-20 lg:px-10 lg:py-28" onMouseEnter={() => setPaused(true)} onMouseLeave={() => setPaused(false)}>
       <div className="mx-auto max-w-[1280px]">
-        <div className="mb-10 flex items-end justify-between gap-4">
+        <div className="mb-5 flex items-end justify-between gap-4 sm:mb-10">
           <SectionHeading eyebrow="Inside the bakehouse" title="Craft, told in layers." />
-          <div className="flex shrink-0 gap-2"><button onClick={() => move(-1)} aria-label="Previous slide" className="grid h-12 w-12 place-items-center rounded-full border-2 border-krust bg-white text-krust transition hover:bg-blush"><ArrowLeft size={18} /></button><button onClick={() => move(1)} aria-label="Next slide" className="grid h-12 w-12 place-items-center rounded-full bg-krust text-white transition hover:bg-krust-deep"><ArrowRight size={18} /></button></div>
+          <div className="flex shrink-0 gap-2"><button onClick={() => move(-1)} aria-label="Previous slide" className="grid h-10 w-10 sm:h-12 sm:w-12 place-items-center rounded-full border-2 border-krust bg-white text-krust transition hover:bg-blush"><ArrowLeft size={18} /></button><button onClick={() => move(1)} aria-label="Next slide" className="grid h-10 w-10 sm:h-12 sm:w-12 place-items-center rounded-full bg-krust text-white transition hover:bg-krust-deep"><ArrowRight size={18} /></button></div>
         </div>
-        <article key={slide.id} className="grid overflow-hidden rounded-[34px] border-[5px] border-krust bg-white shadow-[0_34px_80px_-30px_rgba(176,20,24,.45)] lg:grid-cols-[1.05fr_.95fr]">
-          <div className="relative min-h-[300px] overflow-hidden bg-peach sm:min-h-[400px]"><img src={slide.imageUrl || HERO} alt={slide.title} className="slide-image absolute inset-0 h-full w-full object-cover" /><span className="badge absolute left-5 top-5 bg-krust text-white">{String(index + 1).padStart(2, "0")} / {String(count).padStart(2, "0")}</span></div>
-          <div className="slide-copy flex items-center border-t-[5px] border-krust p-8 sm:p-12 lg:border-l-[5px] lg:border-t-0 lg:p-16">
+        <article key={slide.id} className="grid overflow-hidden rounded-[24px] border-[3px] border-krust sm:rounded-[34px] sm:border-[5px] bg-white shadow-[0_34px_80px_-30px_rgba(176,20,24,.45)] lg:grid-cols-[1.05fr_.95fr]">
+          <div className="relative min-h-[180px] overflow-hidden bg-peach sm:min-h-[400px]"><img src={slide.imageUrl || HERO} alt={slide.title} className="slide-image absolute inset-0 h-full w-full object-cover" /><span className="badge absolute left-5 top-5 bg-krust text-white">{String(index + 1).padStart(2, "0")} / {String(count).padStart(2, "0")}</span></div>
+          <div className="slide-copy flex items-center border-t-[3px] border-krust p-5 sm:border-t-[5px] sm:p-12 lg:border-l-[5px] lg:border-t-0 lg:p-16">
             <div>
               <p className="eyebrow">{slide.eyebrow}</p>
-              <h3 className="mt-4 text-4xl font-bold leading-[1.05] sm:text-5xl">{slide.title}</h3>
-              <div className="gold-rule my-6 w-28" />
-              <p className="max-w-lg text-base leading-8 text-cocoa">{slide.copy}</p>
-              {slide.ctaLabel && <a href={shopHref} className="action mt-8">{slide.ctaLabel} <ArrowRight size={15} /></a>}
-              <div className="mt-9 flex items-center gap-2">{slides.map((item, i) => <button key={item.id} onClick={() => setCurrent(i)} aria-label={`Go to slide ${i + 1}`} className={`relative h-2 overflow-hidden rounded-full transition-all ${i === index ? "w-14 bg-petal" : "w-2 bg-petal hover:bg-krust/50"}`}>{i === index && <span key={`${current}-${paused}`} className={`absolute inset-0 rounded-full bg-krust ${paused || count < 2 ? "" : "slide-progress"}`} style={{ "--slide-ms": `${SLIDE_MS}ms` } as React.CSSProperties} />}</button>)}</div>
+              <h3 className="mt-2 text-2xl font-bold leading-[1.1] sm:mt-4 sm:text-5xl sm:leading-[1.05]">{slide.title}</h3>
+              <div className="gold-rule my-3 w-20 sm:my-6 sm:w-28" />
+              <p className="max-w-lg text-sm leading-6 text-cocoa sm:text-base sm:leading-8">{slide.copy}</p>
+              {slide.ctaLabel && <a href={shopHref} className="action mt-4 sm:mt-8">{slide.ctaLabel} <ArrowRight size={15} /></a>}
+              <div className="mt-5 flex items-center gap-2 sm:mt-9">{slides.map((item, i) => <button key={item.id} onClick={() => setCurrent(i)} aria-label={`Go to slide ${i + 1}`} className={`relative h-2 overflow-hidden rounded-full transition-all ${i === index ? "w-14 bg-petal" : "w-2 bg-petal hover:bg-krust/50"}`}>{i === index && <span key={`${current}-${paused}`} className={`absolute inset-0 rounded-full bg-krust ${paused || count < 2 ? "" : "slide-progress"}`} style={{ "--slide-ms": `${SLIDE_MS}ms` } as React.CSSProperties} />}</button>)}</div>
             </div>
           </div>
         </article>
@@ -694,13 +777,13 @@ function CheckoutSheet({ onClose }: { onClose: () => void }) {
     {payment === "RAZORPAY" && payState === "paying" && <p className="mt-4 flex items-center gap-2 text-xs font-bold text-cocoa"><Loader2 size={14} className="animate-spin" /> Complete the payment in the Razorpay window</p>}
     {payment === "RAZORPAY" && payState === "unpaid" && <div className="mt-4 w-full max-w-sm rounded-2xl border-2 border-dashed border-krust/50 bg-white p-4 text-left"><p className="text-xs font-bold text-krust-deep">{payError || "The payment was not completed."}</p><p className="mt-1 text-[11px] text-cocoa">Your order is saved. You can pay now, or later from My orders.</p><button onClick={() => void pay(placed)} className="action mt-3 w-full justify-center"><CreditCard size={15} /> Pay {formatInr(placed.total)} now</button></div>}<div className="mt-7 grid w-full max-w-sm gap-3 sm:grid-cols-2">{payState === "paid" ? <button onClick={() => void downloadReceiptFor(placed.id, placed.token).catch((e: Error) => toast.error(e.message))} className="flex h-12 items-center justify-center gap-2 rounded-full bg-ink text-sm font-bold text-white"><Download size={15} /> Download receipt</button> : <Link href={`/invoice/${placed.id}?t=${placed.token}`} className="flex h-12 items-center justify-center gap-2 rounded-full bg-ink text-sm font-bold text-white">View GST invoice</Link>}<a href={`https://wa.me/${waNumber}?text=${encodeURIComponent(`Hi Krust, I placed order ${placed.id} for ${formatInr(placed.total)}.`)}`} target="_blank" rel="noreferrer" className="flex h-12 items-center justify-center gap-2 rounded-full bg-[#25d366] text-sm font-bold text-white"><WhatsAppIcon size={16} /> WhatsApp</a></div></div> :
     <form key={customer?.id ?? "guest"} onSubmit={submit} className="px-5 py-7 sm:px-8">
-      {!customer && needsSignIn ? null : customer ? <div className="mb-5 flex items-center gap-3 rounded-2xl bg-mint/70 p-4 text-xs font-bold text-[#2f7a4a]"><Check size={16} /> Signed in as {customer.email}. This order will appear in My orders.</div> : <button type="button" onClick={() => setAccountOpen(true)} className="mb-5 flex w-full items-center justify-between gap-3 rounded-2xl border-2 border-dashed border-krust/40 bg-white p-4 text-left text-xs font-bold text-ink transition hover:border-krust"><span>Sign in with Google to save this order to your account <span className="block font-medium text-cocoa">Or simply continue as a guest below.</span></span><ArrowRight size={16} className="shrink-0 text-krust" /></button>}
+      {!customer && needsSignIn ? null : customer ? <div className="mb-5 flex items-center gap-3 rounded-2xl bg-mint/70 p-4 text-xs font-bold text-[#2f7a4a]"><Check size={16} /> Signed in as {customer.email}. This order will appear in My orders.</div> : <button type="button" onClick={() => setAccountOpen(true)} className="mb-5 flex w-full items-center justify-between gap-3 rounded-2xl border-2 border-dashed border-krust/40 bg-white p-4 text-left text-xs font-bold text-ink transition hover:border-krust"><span>Sign in to save this order to your account <span className="block font-medium text-cocoa">Or simply continue as a guest below.</span></span><ArrowRight size={16} className="shrink-0 text-krust" /></button>}
       <div className="rounded-2xl border-2 border-krust/70 bg-white p-5"><div className="flex items-center justify-between"><h3 className="text-xl">Your order</h3><span className="badge bg-blush text-krust">{items} items</span></div><div className="mt-4 space-y-3">{resolved.map(({ line, product, variant }) => <div key={line.key} className="flex items-center gap-3 border-b border-petal/60 pb-3 last:border-0 last:pb-0"><div className="min-w-0 flex-1"><p className="truncate text-sm font-semibold text-ink">{product.name}</p><p className="text-[11px] text-cocoa">{variant.name} · {formatInr(variant.price)}</p></div><div className="flex h-9 shrink-0 items-center rounded-full border border-petal bg-cream"><button type="button" onClick={() => setQuantity(line.productId, line.variantId, line.quantity - 1)} aria-label={`One less ${product.name}`} className="grid h-full w-8 place-items-center text-cocoa hover:text-krust"><Minus size={13} /></button><span className="w-6 text-center text-xs font-extrabold">{line.quantity}</span><button type="button" onClick={() => setQuantity(line.productId, line.variantId, Math.min(100, line.quantity + 1))} aria-label={`One more ${product.name}`} className="grid h-full w-8 place-items-center text-cocoa hover:text-krust"><Plus size={13} /></button></div><span className="w-16 shrink-0 text-right text-xs font-semibold">{formatInr(variant.price * line.quantity)}</span><button type="button" onClick={() => { removeLine(line.productId, line.variantId); toast(`${product.name} removed from basket`); }} aria-label={`Remove ${product.name}`} className="grid h-9 w-9 shrink-0 place-items-center rounded-full text-cocoa transition hover:bg-blush hover:text-krust"><Trash2 size={15} /></button></div>)}{!resolved.length && <p className="text-xs text-cocoa">Your basket is empty.</p>}</div><div className="mt-4 border-t border-petal pt-4"><div className="flex justify-between text-xs text-cocoa"><span>Included GST</span><span>{formatInr(gst)}</span></div>{settings.deliveryFee > 0 && <div className="mt-1 flex justify-between text-xs text-cocoa"><span>Delivery</span><span>{formatInr(settings.deliveryFee)}</span></div>}<div className="mt-2 flex justify-between"><span className="font-semibold">Total</span><span className="font-display text-2xl">{formatInr(subtotal + settings.deliveryFee)}</span></div></div></div>
       {!customer && needsSignIn ? <div className="mt-8 rounded-3xl border-2 border-krust bg-white p-6 text-center sm:p-8">
         <span className="mx-auto grid h-14 w-14 place-items-center rounded-full bg-blush text-krust"><UserRound size={24} /></span>
         <h3 className="mt-4 text-2xl">Sign in to place your order</h3>
-        <p className="mx-auto mt-2 max-w-sm text-sm text-cocoa">Sign in with Google in one tap. Your basket stays as it is, and you can track this order and download its receipt any time.</p>
-        <div className="mt-6"><GoogleButton clientId={settings.googleClientId} /></div>
+        <p className="mx-auto mt-2 max-w-sm text-sm text-cocoa">Sign in with your email, or with Google. Your basket stays as it is, and you can track this order and download its receipt any time.</p>
+        <div className="mt-6"><SignInPanel clientId={settings.googleClientId} /></div>
         <p className="mt-4 text-[11px] text-cocoa">We only use your name and email for your orders.</p>
       </div> : <>
       <SectionTitle number="01" title="Delivery details" /><div className="grid gap-4 sm:grid-cols-2"><Field label="Full name" name="name" placeholder="Your name" required minLength={2} defaultValue={lastDetails?.name ?? customer?.name} /><Field label="Phone number" name="phone" placeholder="98765 43210" required {...MOBILE_INPUT} defaultValue={tenDigits(lastDetails?.phone)} /><Field label="WhatsApp number" name="whatsapp" placeholder="Same as phone" {...MOBILE_INPUT} defaultValue={tenDigits(lastDetails?.whatsapp)} /><Field label="Email (optional)" name="email" type="email" placeholder="you@example.com" defaultValue={customer?.email} readOnly={!!customer} /><label className="sm:col-span-2"><span className="label">Delivery address</span><textarea name="address" required minLength={8} rows={3} placeholder="House / flat, street and area" className="input" defaultValue={lastDetails?.address} /></label><Field label="Landmark" name="landmark" placeholder="Near metro station" /><Field label="Pincode" name="pincode" inputMode="numeric" pattern="[1-9][0-9]{5}" placeholder="600032" required defaultValue={lastDetails?.pincode} /></div>

@@ -12,6 +12,8 @@ type CustomerState = Snapshot & {
   setAccountOpen: (open: boolean) => void;
   refresh: () => Promise<void>;
   signIn: (credential: string) => Promise<string | null>;
+  /** Email + password: "signin" for an existing account, "signup" to create one. Returns an error message or null. */
+  signInWithEmail: (mode: "signin" | "signup", details: { name?: string; email: string; password: string }) => Promise<string | null>;
   signOut: () => Promise<void>;
 };
 
@@ -22,7 +24,7 @@ async function call<T>(init?: RequestInit): Promise<T> {
   return body as T;
 }
 
-/** Signed-in shopper (Google) and their order history, held on the server. */
+/** Signed-in shopper (email + password or Google) and their order history, held on the server. */
 export const useCustomerStore = create<CustomerState>()((set) => ({
   customer: null,
   orders: [],
@@ -35,6 +37,9 @@ export const useCustomerStore = create<CustomerState>()((set) => ({
   },
   signIn: async (credential) => {
     try { set({ ...(await call<Snapshot>({ method: "POST", body: JSON.stringify({ credential }) })), loaded: true }); return null; } catch (error) { return (error as Error).message; }
+  },
+  signInWithEmail: async (mode, details) => {
+    try { set({ ...(await call<Snapshot>({ method: "POST", body: JSON.stringify({ mode, ...details }) })), loaded: true }); return null; } catch (error) { return (error as Error).message; }
   },
   signOut: async () => {
     await call({ method: "DELETE" }).catch(() => undefined);

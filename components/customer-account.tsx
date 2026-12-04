@@ -55,6 +55,46 @@ export function GoogleButton({ clientId, onDone }: { clientId: string; onDone?: 
   return <div>{failed ? <p className="text-xs font-bold text-krust">{failed}</p> : <div ref={ref} className="flex min-h-11 justify-center" />}</div>;
 }
 
+/**
+ * Sign in or create an account with email and password, with Google offered underneath
+ * ("or continue with Google") when Google sign-in is set up.
+ */
+export function SignInPanel({ clientId, onDone }: { clientId: string; onDone?: () => void }) {
+  const signInWithEmail = useCustomerStore((s) => s.signInWithEmail);
+  const [mode, setMode] = useState<"signin" | "signup">("signin");
+  const [busy, setBusy] = useState(false);
+  const [error, setError] = useState("");
+  const [show, setShow] = useState(false);
+  const submit = async (e: FormEvent<HTMLFormElement>) => {
+    e.preventDefault();
+    const data = new FormData(e.currentTarget);
+    setBusy(true); setError("");
+    const message = await signInWithEmail(mode, { name: String(data.get("name") ?? ""), email: String(data.get("email") ?? ""), password: String(data.get("password") ?? "") });
+    setBusy(false);
+    if (message) setError(message);
+    else { toast.success(mode === "signup" ? "Account created. Welcome to Krust!" : "Signed in. Welcome back!"); onDone?.(); }
+  };
+  return <div className="mx-auto w-full max-w-sm text-left">
+    <div role="tablist" className="grid grid-cols-2 rounded-full bg-cream p-1 text-xs font-extrabold">
+      {(["signin", "signup"] as const).map((m) => <button key={m} type="button" role="tab" aria-selected={mode === m} onClick={() => { setMode(m); setError(""); }} className={`rounded-full py-2 transition ${mode === m ? "bg-white text-krust shadow" : "text-cocoa"}`}>{m === "signin" ? "Sign in" : "Create account"}</button>)}
+    </div>
+    <form onSubmit={submit} className="mt-4 space-y-3">
+      {mode === "signup" && <label className="block"><span className="label">Your name</span><input name="name" required minLength={2} maxLength={60} autoComplete="name" placeholder="Full name" className="input" /></label>}
+      <label className="block"><span className="label">Email</span><input name="email" type="email" required autoComplete="email" placeholder="you@example.com" className="input" /></label>
+      <label className="block"><span className="label">Password</span>
+        <span className="relative block"><input name="password" type={show ? "text" : "password"} required minLength={mode === "signup" ? 8 : 1} maxLength={128} autoComplete={mode === "signup" ? "new-password" : "current-password"} placeholder={mode === "signup" ? "At least 8 characters" : "Your password"} className="input pr-16" />
+          <button type="button" onClick={() => setShow(!show)} className="absolute right-3 top-1/2 -translate-y-1/2 text-[11px] font-extrabold text-krust">{show ? "Hide" : "Show"}</button></span>
+      </label>
+      {error && <p role="alert" className="rounded-xl bg-blush px-3 py-2 text-xs font-bold text-krust-deep">{error}</p>}
+      <button disabled={busy} className="action h-12 w-full justify-center text-sm disabled:opacity-60">{busy ? "Please wait…" : mode === "signup" ? "Create account" : "Sign in"}</button>
+    </form>
+    {clientId && <>
+      <div className="my-5 flex items-center gap-3 text-[11px] font-bold uppercase tracking-[.16em] text-cocoa"><span className="h-px flex-1 bg-petal" />or<span className="h-px flex-1 bg-petal" /></div>
+      <GoogleButton clientId={clientId} onDone={onDone} />
+    </>}
+  </div>;
+}
+
 const STEPS = ["PENDING", "CONFIRMED", "PREPARING", "OUT_FOR_DELIVERY", "DELIVERED"] as const;
 const STEP_LABEL: Record<string, string> = { PENDING: "Order placed", CONFIRMED: "Confirmed", PREPARING: "Baking", OUT_FOR_DELIVERY: "On the way", DELIVERED: "Delivered", CANCELLED: "Cancelled" };
 const STEP_ICON = [ShoppingBag, Check, ChefHat, Truck, PackageCheck];
@@ -136,7 +176,7 @@ export function AccountContent({ clientId, online = false, onNavigate }: { clien
       <p className="font-display text-2xl">Welcome to Krust</p>
       <p className="mx-auto mt-2 max-w-xs text-sm font-medium text-cocoa">Sign in to see all your orders, follow their status live and download GST invoices any time.</p>
       <ul className="mx-auto mt-5 max-w-xs space-y-2 text-left text-xs font-bold">{["Order history in one place", "Live order status", "Pay online and download receipts"].map((t) => <li key={t} className="flex items-center gap-2"><span className="grid h-5 w-5 place-items-center rounded-full bg-krust text-white"><Check size={11} /></span>{t}</li>)}</ul>
-      <div className="mt-6">{clientId ? <GoogleButton clientId={clientId} /> : <p className="rounded-xl bg-cream p-3 text-xs font-bold text-cocoa">Google sign-in is coming soon.</p>}</div>
+      <div className="mt-6"><SignInPanel clientId={clientId} /></div>
       <p className="mt-4 text-[10px] font-medium text-cocoa">We only use your name and email for your orders.</p>
     </div>
     <div className="mt-8"><p className="eyebrow">Ordered as a guest?</p><h3 className="mt-2 text-xl">Track your order</h3><p className="mb-4 mt-1 text-xs text-cocoa">Enter the order ID from your confirmation and the phone number you used.</p><TrackOrder /></div>

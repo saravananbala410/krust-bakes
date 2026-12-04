@@ -17,9 +17,9 @@ export type AuditEntry = { id: string; at: string; actor: string; actorRole?: Ad
 /** DEV_ADMIN: head of the site, full access. SUPER_ADMIN: business owner view. SALES_ADMIN: orders and payments only. */
 export type AdminRole = "DEV_ADMIN" | "SUPER_ADMIN" | "SALES_ADMIN";
 export const ROLE_LABELS: Record<AdminRole, string> = { DEV_ADMIN: "Dev admin", SUPER_ADMIN: "Super admin", SALES_ADMIN: "Sales admin" };
-export type AdminTab = "Overview" | "Orders" | "Recycle bin" | "Products" | "Categories" | "Hampers" | "GST" | "Customers & payments" | "Content studio" | "Social links" | "Settings" | "Admin users" | "History" | "Visitors";
+export type AdminTab = "Overview" | "Orders" | "Recycle bin" | "Products" | "Categories" | "Hampers" | "GST" | "Customers & payments" | "Content studio" | "Social links" | "Locations" | "Settings" | "Admin users" | "History" | "Visitors";
 export const ROLE_TABS: Record<AdminRole, AdminTab[]> = {
-  DEV_ADMIN: ["Overview", "Visitors", "Orders", "Recycle bin", "Products", "Categories", "Hampers", "GST", "Customers & payments", "Content studio", "Social links", "Settings", "Admin users", "History"],
+  DEV_ADMIN: ["Overview", "Visitors", "Orders", "Recycle bin", "Products", "Categories", "Hampers", "GST", "Customers & payments", "Content studio", "Social links", "Locations", "Settings", "Admin users", "History"],
   SUPER_ADMIN: ["Overview", "Orders", "Products", "Hampers", "GST", "Customers & payments", "Settings", "History"],
   SALES_ADMIN: ["Orders", "Customers & payments"],
 };
@@ -43,6 +43,9 @@ export type Story = {
 export type Hamper = { id: string; name: string; description: string; imageUrl: string; images?: string[]; price: number; gstRate: number; contents: string[]; badge?: string; active: boolean };
 /** Festive mode: the hamper popup and the fireworks. */
 export type Festive = { enabled: boolean; fireworks: boolean; theme: FestiveThemeId; /** Play the festival intro on the first scroll (once per visit). */ intro: boolean; title: string; subtitle: string; popupDelaySeconds: number; repeatMinutes: number };
+/** A store location shown in the site footer. */
+export type StoreLocation = { id: string; name: string; address: string; phone: string; mapUrl: string };
+export const MAX_LOCATIONS = 4;
 export type StoreSettings = { minimumOrder: number; deliveryFee: number; gstRates: number[]; gstin: string; fssai: string; legalName: string; placeOfSupply: string; googleClientId: string };
 
 /** Catalogue and site content: everything a storefront visitor may read. */
@@ -50,6 +53,10 @@ export type PublicConfig = {
   products: Product[]; categories: StoreCategory[]; slides: CarouselSlide[]; testimonials: Testimonial[]; faqs: Faq[];
   settings: StoreSettings; socialLinks: SocialLinks; branding: Branding; story: Story;
   hampers: Hamper[]; festive: Festive;
+  /** Up to 4 store locations listed at the bottom of the site. */
+  locations: StoreLocation[];
+  /** Map link for the small store button above WhatsApp (blank: first location's map link, or hidden). */
+  storeMapUrl: string;
   /** Computed on each request from server secrets; never stored. */
   payments?: { razorpay: boolean };
 };
@@ -78,6 +85,7 @@ export type AdminAction =
   | { type: "recycle.empty" }
   | { type: "settings.update"; patch: Partial<StoreSettings> }
   | { type: "social.update"; links: SocialLinks }
+  | { type: "locations.update"; locations: StoreLocation[]; storeMapUrl: string }
   | { type: "branding.update"; patch: Partial<Branding> }
   | { type: "story.update"; story: Story }
   | { type: "hamper.save"; hamper: Hamper }
@@ -130,6 +138,7 @@ export function seedConfig(): PublicConfig {
       { id: "diwali-mini", name: "Sweet Little Hamper", description: "A small, thoughtful treat that fits every budget.", imageUrl: "/brand/krust-hero.png", price: 599, gstRate: 5, active: true,
         contents: ["Vanilla Tea Cake (200g)", "Walnut Brownies (200g)", "Golden Krust Cakes (4 pcs)", "Festive gift pouch"] },
     ],
+    locations: [], storeMapUrl: "",
     festive: { enabled: true, fireworks: true, theme: "diwali", intro: true, title: "Happy Diwali", subtitle: "Light up the festival with our handcrafted gift hampers", popupDelaySeconds: 4, repeatMinutes: 10 },
     settings: { minimumOrder: 750, deliveryFee: 0, gstRates: [0, 5, 18], gstin: "", fssai: "", legalName: "Krust Artisan Bakes", placeOfSupply: "Tamil Nadu (33)", googleClientId: "" },
     socialLinks: { instagram: "https://instagram.com/", facebook: "https://facebook.com/", twitter: "https://x.com/", whatsapp: "https://wa.me/919840477330" },

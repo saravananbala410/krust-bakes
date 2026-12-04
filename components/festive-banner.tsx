@@ -198,7 +198,7 @@ const BACKGROUNDS: Partial<Record<FestiveTheme["id"], string>> = {
 };
 
 /** Rich animated festival/season banner shown below the header. */
-export function FestiveBanner({ theme, title, subtitle, ctaHref, ctaLabel, corner }: { theme: FestiveTheme; title: string; subtitle: string; ctaHref?: string; ctaLabel?: string; corner?: ReactNode }) {
+export function FestiveBanner({ theme, title, subtitle, ctaHref, ctaLabel, onCta, corner }: { theme: FestiveTheme; title: string; subtitle: string; ctaHref?: string; ctaLabel?: string; onCta?: () => void; corner?: ReactNode }) {
   if (theme.id === "none") return null;
   return (
     <section aria-label={title} className="festive-band relative isolate h-[150px] overflow-hidden text-white sm:h-[176px]" style={{ background: BACKGROUNDS[theme.id] }}>
@@ -219,7 +219,8 @@ export function FestiveBanner({ theme, title, subtitle, ctaHref, ctaLabel, corne
         <p className="fb-in text-[10px] font-extrabold uppercase tracking-[.3em] sm:text-[11px]" style={{ color: theme.gold }}>{theme.emoji} {theme.kind === "season" ? "Seasonal special" : "Festive special"} {theme.emoji}</p>
         <h2 className="fb-in mt-1 text-[26px] leading-tight drop-shadow-[0_2px_10px_rgba(0,0,0,.35)] sm:text-[40px]" style={{ animationDelay: ".1s" }}>{title}</h2>
         {subtitle && <p className="fb-in mt-1 hidden max-w-lg text-sm text-white/90 drop-shadow sm:block" style={{ animationDelay: ".2s" }}>{subtitle}</p>}
-        {ctaHref && <a href={ctaHref} className="fb-in pointer-events-auto mt-2.5 inline-flex items-center gap-1.5 rounded-full bg-white px-4 py-1.5 text-xs font-extrabold text-ink shadow-lg transition hover:scale-105 sm:mt-3 sm:px-5 sm:py-2" style={{ animationDelay: ".3s" }}>{ctaLabel ?? "Shop now"} <span aria-hidden="true">→</span></a>}
+        {onCta ? <button type="button" onClick={onCta} className="fb-in pointer-events-auto mt-2.5 inline-flex items-center gap-1.5 rounded-full bg-white px-4 py-1.5 text-xs font-extrabold text-ink shadow-lg transition hover:scale-105 sm:mt-3 sm:px-5 sm:py-2" style={{ animationDelay: ".3s" }}>{ctaLabel ?? "Shop now"} <span aria-hidden="true">→</span></button>
+          : ctaHref && <a href={ctaHref} className="fb-in pointer-events-auto mt-2.5 inline-flex items-center gap-1.5 rounded-full bg-white px-4 py-1.5 text-xs font-extrabold text-ink shadow-lg transition hover:scale-105 sm:mt-3 sm:px-5 sm:py-2" style={{ animationDelay: ".3s" }}>{ctaLabel ?? "Shop now"} <span aria-hidden="true">→</span></a>}
       </div>
       {corner && <div className="absolute right-2 top-2 z-20 sm:right-4 sm:top-3">{corner}</div>}
     </section>

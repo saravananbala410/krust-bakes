@@ -318,3 +318,11 @@ main[data-effects="off"] .diya-glow, main[data-effects="off"] .festive-ribbon::a
 .fb-in { animation: fb-in .8s cubic-bezier(.2,.8,.2,1) both; }
 .festive-band::after { content: ""; position: absolute; inset: auto 0 0; height: 1px; background: linear-gradient(90deg, transparent, rgb(255 255 255 / .5), transparent); }
 main[data-effects="off"] .festive-band *, main[data-effects="off"] .festive-band *::before, main[data-effects="off"] .festive-band *::after { animation-play-state: paused !important; }
+
+/* Hamper button: lands with a bounce when the popup shrinks back into it, plus a one-time tip. */
+@keyframes fab-land { 0% { transform: scale(.7); } 45% { transform: scale(1.18); } 70% { transform: scale(.94); } 100% { transform: scale(1); } }
+@keyframes fab-gift { 0%, 100% { transform: rotate(0); } 20% { transform: rotate(-14deg); } 40% { transform: rotate(12deg); } 60% { transform: rotate(-6deg); } }
+@keyframes hamper-tip { 0% { opacity: 0; transform: translateY(8px) scale(.95); } 10%, 88% { opacity: 1; transform: none; } 100% { opacity: 0; transform: translateY(4px); } }
+.fab-land { animation: fab-land .6s cubic-bezier(.3,1.4,.5,1) both; }
+.fab-land .fab-gift { animation: fab-gift .9s ease-in-out .15s both; }
+.hamper-tip { animation: hamper-tip 4.2s ease both; transform-origin: 20% 100%; }

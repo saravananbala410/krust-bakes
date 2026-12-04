@@ -5,7 +5,7 @@ const env = process.env;
 import { z } from "zod";
 import {
   galleryOf, HAMPER_CATEGORY, ORDER_STATUSES, PAYMENT_STATUSES, seedConfig, sellableCatalog, slug,
-  type AdminAction, type AdminData, type Customer, type AdminRole, type AdminUser, type AuditEntry, type PlaceOrderInput, type PublicConfig, type StoreOrder,
+  type AdminAction, type AdminData, type Customer, type AdminRole, type AdminUser, type AuditEntry, type PlaceOrderInput, type PublicConfig, type StoreOrder, MAX_LOCATIONS,
 } from "@/lib/store-core";
 import type { Product } from "@/lib/types";
 import { isFestiveThemeId, themeOf } from "../festive-themes";
@@ -489,6 +489,21 @@ export async function runAction(admin: AdminRecord, action: AdminAction) {
       if (p.placeOfSupply !== undefined) settings.placeOfSupply = text(p.placeOfSupply, 60);
       next = { ...config, settings };
       entry = ["Settings updated", "Store & GST", Object.keys(p).join(", ")];
+      break;
+    }
+    case "locations.update": {
+      const isLink = (v: string) => !v || /^https:\/\/\S+$/.test(v);
+      const locations = (Array.isArray(action.locations) ? action.locations : []).slice(0, MAX_LOCATIONS).map((l, i) => ({
+        id: text(l?.id, 40) || `loc-${Date.now().toString(36)}-${i}`, name: text(l?.name, 60), address: text(l?.address, 240), phone: text(l?.phone, 20), mapUrl: text(l?.mapUrl, 500),
+      })).filter((l) => l.name || l.address);
+      for (const l of locations) {
+        if (!l.name) throw new HttpError(400, "Every location needs a name");
+        if (!isLink(l.mapUrl)) throw new HttpError(400, `The map link for ${l.name} must start with https://`);
+      }
+      const storeMapUrl = text(action.storeMapUrl, 500);
+      if (!isLink(storeMapUrl)) throw new HttpError(400, "The store button link must start with https://");
+      next = { ...config, locations, storeMapUrl };
+      entry = ["Store locations updated", "Locations", `${locations.length} location${locations.length === 1 ? "" : "s"}${storeMapUrl ? " · store button link set" : ""}`];
       break;
     }
     case "social.update": {

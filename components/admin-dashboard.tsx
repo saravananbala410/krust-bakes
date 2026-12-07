@@ -1,7 +1,7 @@
 "use client";
 
 import Link from "next/link";
-import { Gift, MapPin, Sparkles, Activity, Copy, ArrowDown, ArrowLeft, ArrowUp, BadgeIndianRupee, Bell, Check, ChevronRight, CircleDollarSign, ClipboardList, Download, Eye, EyeOff, FileClock, FileText, ImageIcon, KeyRound, LayoutDashboard, LockKeyhole, LogOut, Menu, Package, Pencil, Plus, Receipt, RefreshCw, RotateCcw, Search, Settings, Share2, ShieldCheck, ShoppingBag, Star, Tags, Trash2, Upload, UserPlus, Users, X } from "lucide-react";
+import { Gift, MapPin, ReceiptText, Sparkles, Activity, Copy, ArrowDown, ArrowLeft, ArrowUp, BadgeIndianRupee, Bell, Check, ChevronRight, CircleDollarSign, ClipboardList, Download, Eye, EyeOff, FileClock, FileText, ImageIcon, KeyRound, LayoutDashboard, LockKeyhole, LogOut, Menu, Package, Pencil, Plus, Receipt, RefreshCw, RotateCcw, Search, Settings, Share2, ShieldCheck, ShoppingBag, Star, Tags, Trash2, Upload, UserPlus, Users, X } from "lucide-react";
 import { FormEvent, useEffect, useMemo, useRef, useState } from "react";
 import { toast } from "sonner";
 import { useAppStore } from "@/lib/app-store";
@@ -10,10 +10,11 @@ import { ORDER_STATUSES, PAYMENT_STATUSES, ROLE_LABELS, ROLE_TABS, type AdminRol
 import type { Product, Variant } from "@/lib/types";
 import { downloadXlsx } from "@/lib/xlsx";
 import { socialIcons, socialLabels } from "./social-icons";
+import { StoreBillsPanel } from "./billing-counter";
 import { FESTIVE_THEME_IDS, FESTIVE_THEMES, type FestiveThemeId, themeOf, themeStyle } from "@/lib/festive-themes";
 
 type Tab = AdminTab;
-const nav: Array<[Tab, typeof LayoutDashboard]> = [["Overview", LayoutDashboard], ["Visitors", Eye], ["Orders", ClipboardList], ["Recycle bin", Trash2], ["Products", Package], ["Categories", Tags], ["Hampers", Gift], ["GST", Receipt], ["Customers & payments", Users], ["Content studio", ImageIcon], ["Social links", Share2], ["Locations", MapPin], ["Settings", Settings], ["Admin users", ShieldCheck], ["History", FileClock]];
+const nav: Array<[Tab, typeof LayoutDashboard]> = [["Overview", LayoutDashboard], ["Visitors", Eye], ["Orders", ClipboardList], ["Store bills", ReceiptText], ["Recycle bin", Trash2], ["Products", Package], ["Categories", Tags], ["Hampers", Gift], ["GST", Receipt], ["Customers & payments", Users], ["Content studio", ImageIcon], ["Social links", Share2], ["Locations", MapPin], ["Settings", Settings], ["Admin users", ShieldCheck], ["History", FileClock]];
 const POLL_MS = 15000;
 
 export function AdminDashboard() {
@@ -79,6 +80,7 @@ export function AdminDashboard() {
         {tab === "Content studio" && <ContentStudio />}
         {tab === "Social links" && <SocialLinksPanel />}
         {tab === "Locations" && <LocationsPanel />}
+        {tab === "Store bills" && <div className="space-y-6"><Header title="Store bills" copy="Bills made at the shop counter, kept apart from online orders. Reprint any bill; dev and super admins can cancel one with a reason." action={<a href="/billing" target="_blank" rel="noreferrer" className="action"><ReceiptText size={15} /> Open billing counter</a>} /><StoreBillsPanel /></div>}
         {tab === "Settings" && <StoreSettingsPanel />}
         {tab === "Admin users" && <AdminUsers />}
         {tab === "History" && <History />}
@@ -782,7 +784,7 @@ function AdminUsers() {
     <div className="mt-6 grid gap-4 md:grid-cols-2">{admins.map((u) => <article key={u.id} className="rounded-2xl border border-petal bg-white p-5"><div className="flex items-center gap-3"><span className="grid h-12 w-12 place-items-center rounded-full bg-blush text-xs font-bold text-krust">{u.name.slice(0, 2).toUpperCase()}</span><div className="min-w-0"><p className="truncate text-sm font-bold">{u.name} {u.id === me.id && <span className="text-krust">(you)</span>}</p><p className="text-[11px] text-cocoa">@{u.username} · {ROLE_LABELS[u.role]}{u.id === "root-admin" && " · main"}</p></div><span className={`badge ml-auto ${u.active ? "bg-mint text-[#2f7a4a]" : "bg-[#eee] text-[#777]"}`}>{u.active ? "Active" : "Off"}</span></div>
       {isDev && u.id !== "root-admin" && <div className="mt-4 flex flex-wrap gap-2 border-t border-petal pt-4"><Toggle label="Access" checked={u.active} onChange={(v) => void run({ type: "admin.update", id: u.id, active: v }, v ? "Access enabled" : "Access disabled")} /><select value={u.role} onChange={(e) => void run({ type: "admin.update", id: u.id, role: e.target.value as AdminUser["role"] }, "Role updated")} className="rounded-lg border border-petal px-2 text-[11px] font-bold">{(Object.keys(ROLE_LABELS) as AdminRole[]).map((r) => <option key={r} value={r}>{ROLE_LABELS[r]}</option>)}</select><button onClick={() => { const pw = prompt(`New password for ${u.username} (min 8 characters):`); if (pw) void run({ type: "admin.update", id: u.id, password: pw }, "Password reset"); }} className="ml-auto flex items-center gap-1 rounded-lg border border-petal px-3 py-2 text-[10px] font-bold text-krust"><KeyRound size={12} /> Reset password</button>{u.id !== me.id && <button onClick={() => confirm(`Delete admin ${u.username}?`) && void run({ type: "admin.delete", id: u.id }, "Admin deleted")} aria-label="Delete admin" className="grid h-8 w-8 place-items-center rounded-lg bg-ink text-white"><Trash2 size={13} /></button>}</div>}
     </article>)}</div>
-    {open && <Drawer title="Create admin account" onClose={() => setOpen(false)}><form onSubmit={create} className="space-y-4"><Field name="name" label="Full name" required /><Field name="username" label="User ID" required pattern="[a-zA-Z0-9._\-]{3,40}" title="3–40 letters, numbers, dots or dashes" autoComplete="off" /><Field name="password" label="Password (min 8 characters)" type="password" minLength={8} required autoComplete="new-password" /><label className="block"><span className="label">Role</span><select name="role" className="input"><option value="SALES_ADMIN">Sales admin: orders, customers &amp; payments</option><option value="SUPER_ADMIN">Super admin: overview, orders, GST, payments, settings, history</option><option value="DEV_ADMIN">Dev admin: full control of the website</option></select></label><button className="action h-12 w-full justify-center">Create account</button></form></Drawer>}
+    {open && <Drawer title="Create admin account" onClose={() => setOpen(false)}><form onSubmit={create} className="space-y-4"><Field name="name" label="Full name" required /><Field name="username" label="User ID" required pattern="[a-zA-Z0-9._\-]{3,40}" title="3–40 letters, numbers, dots or dashes" autoComplete="off" /><Field name="password" label="Password (min 8 characters)" type="password" minLength={8} required autoComplete="new-password" /><label className="block"><span className="label">Role</span><select name="role" className="input"><option value="BILLING_STAFF">Billing staff: store billing counter only</option><option value="SALES_ADMIN">Sales admin: orders, customers &amp; payments</option><option value="SUPER_ADMIN">Super admin: overview, orders, GST, payments, settings, history</option><option value="DEV_ADMIN">Dev admin: full control of the website</option></select></label><button className="action h-12 w-full justify-center">Create account</button></form></Drawer>}
   </div>;
 }
 

@@ -121,9 +121,9 @@ function normalizeRole(admin: AdminRecord): AdminRecord {
   const legacy = admin.role as string;
   if (admin.id === "root-admin") return { ...admin, role: "DEV_ADMIN" };
   if (legacy === "ADMIN") return { ...admin, role: "SALES_ADMIN" };
-  return ["DEV_ADMIN", "SUPER_ADMIN", "SALES_ADMIN"].includes(legacy) ? admin : { ...admin, role: "SALES_ADMIN" };
+  return ["DEV_ADMIN", "SUPER_ADMIN", "SALES_ADMIN", "BILLING_STAFF"].includes(legacy) ? admin : { ...admin, role: "SALES_ADMIN" };
 }
-const ROLES: AdminRole[] = ["DEV_ADMIN", "SUPER_ADMIN", "SALES_ADMIN"];
+const ROLES: AdminRole[] = ["DEV_ADMIN", "SUPER_ADMIN", "SALES_ADMIN", "BILLING_STAFF"];
 
 async function writeAdmin(admin: AdminRecord) {
   await database().prepare("INSERT INTO admins (id, username, data) VALUES (?, ?, ?) ON CONFLICT(id) DO UPDATE SET username = excluded.username, data = excluded.data").bind(admin.id, admin.username, JSON.stringify(admin)).run();
@@ -201,6 +201,8 @@ export async function getAdminData(viewer: AdminRecord): Promise<AdminData> {
   ]);
   const parsed = orders.results.map((r) => ({ order: JSON.parse(r.data) as StoreOrder, deleted: r.deleted === 1 }));
   const live = parsed.filter((r) => !r.deleted).map((r) => r.order);
+  // Billing staff only use the billing counter: no online orders, customers or history.
+  if (viewer.role === "BILLING_STAFF") return { orders: [], recycleBin: [], audit: [], admins: [] };
   if (viewer.role === "SALES_ADMIN") return { orders: live, recycleBin: [], audit: [], admins: [] };
   const entries = audit.results.map((r) => JSON.parse(r.data) as AuditEntry);
   if (viewer.role === "SUPER_ADMIN") {
@@ -264,7 +266,8 @@ export async function getOrderForInvoice(request: Request, id: string, token: st
   await ready();
   const found = await readOrder(id);
   if (!found) throw new HttpError(404, "Order not found");
-  if (found.order.token !== token && !(customerId && found.order.customerId === customerId) && !(await currentAdmin(request))) throw new HttpError(403, "This invoice link is not valid");
+  const viewer = await currentAdmin(request);
+  if (found.order.token !== token && !(customerId && found.order.customerId === customerId) && !(viewer && viewer.role !== "BILLING_STAFF")) throw new HttpError(403, "This invoice link is not valid");
   const config = await getConfig();
   return { order: found.order, settings: config.settings, branding: config.branding };
 }
@@ -311,7 +314,8 @@ function upsert<T extends { id: string }>(list: T[], item: T) {
 /** Which roles may run each admin action. The dev admin controls the whole site. */
 function permittedRoles(action: AdminAction): AdminRole[] {
   switch (action.type) {
-    case "order.update": case "admin.changeOwnPassword": case "admin.updateOwnProfile": return ["DEV_ADMIN", "SUPER_ADMIN", "SALES_ADMIN"];
+    case "order.update": return ["DEV_ADMIN", "SUPER_ADMIN", "SALES_ADMIN"];
+    case "admin.changeOwnPassword": case "admin.updateOwnProfile": return ["DEV_ADMIN", "SUPER_ADMIN", "SALES_ADMIN", "BILLING_STAFF"];
     case "order.recycle": case "product.save": case "settings.update": case "hamper.save": case "hamper.delete": case "festive.update": return ["DEV_ADMIN", "SUPER_ADMIN"];
     default: return ["DEV_ADMIN"];
   }

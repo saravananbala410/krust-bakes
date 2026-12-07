@@ -15,13 +15,16 @@ export type StoreOrder = {
 };
 export type AuditEntry = { id: string; at: string; actor: string; actorRole?: AdminRole | "CUSTOMER"; action: string; entity: string; detail: string };
 /** DEV_ADMIN: head of the site, full access. SUPER_ADMIN: business owner view. SALES_ADMIN: orders and payments only. */
-export type AdminRole = "DEV_ADMIN" | "SUPER_ADMIN" | "SALES_ADMIN";
-export const ROLE_LABELS: Record<AdminRole, string> = { DEV_ADMIN: "Dev admin", SUPER_ADMIN: "Super admin", SALES_ADMIN: "Sales admin" };
-export type AdminTab = "Overview" | "Orders" | "Recycle bin" | "Products" | "Categories" | "Hampers" | "GST" | "Customers & payments" | "Content studio" | "Social links" | "Locations" | "Settings" | "Admin users" | "History" | "Visitors";
+export type AdminRole = "DEV_ADMIN" | "SUPER_ADMIN" | "SALES_ADMIN" | "BILLING_STAFF";
+export const ROLE_LABELS: Record<AdminRole, string> = { DEV_ADMIN: "Dev admin", SUPER_ADMIN: "Super admin", SALES_ADMIN: "Sales admin", BILLING_STAFF: "Billing staff" };
+/** Roles that can use the store billing counter (/billing). */
+export const BILLING_ROLES: AdminRole[] = ["DEV_ADMIN", "SUPER_ADMIN", "BILLING_STAFF"];
+export type AdminTab = "Overview" | "Orders" | "Recycle bin" | "Products" | "Categories" | "Hampers" | "GST" | "Customers & payments" | "Content studio" | "Social links" | "Locations" | "Settings" | "Admin users" | "History" | "Visitors" | "Store bills";
 export const ROLE_TABS: Record<AdminRole, AdminTab[]> = {
-  DEV_ADMIN: ["Overview", "Visitors", "Orders", "Recycle bin", "Products", "Categories", "Hampers", "GST", "Customers & payments", "Content studio", "Social links", "Locations", "Settings", "Admin users", "History"],
-  SUPER_ADMIN: ["Overview", "Orders", "Products", "Hampers", "GST", "Customers & payments", "Settings", "History"],
+  DEV_ADMIN: ["Overview", "Visitors", "Orders", "Store bills", "Recycle bin", "Products", "Categories", "Hampers", "GST", "Customers & payments", "Content studio", "Social links", "Locations", "Settings", "Admin users", "History"],
+  SUPER_ADMIN: ["Overview", "Orders", "Store bills", "Products", "Hampers", "GST", "Customers & payments", "Settings", "History"],
   SALES_ADMIN: ["Orders", "Customers & payments"],
+  BILLING_STAFF: ["Store bills"],
 };
 export type AdminUser = { id: string; name: string; username: string; role: AdminRole; active: boolean; createdAt?: string };
 export type CarouselSlide = { id: string; eyebrow: string; title: string; copy: string; imageUrl: string; ctaLabel?: string; active: boolean };
@@ -43,6 +46,24 @@ export type Story = {
 export type Hamper = { id: string; name: string; description: string; imageUrl: string; images?: string[]; price: number; gstRate: number; contents: string[]; badge?: string; active: boolean };
 /** Festive mode: the hamper popup and the fireworks. */
 export type Festive = { enabled: boolean; fireworks: boolean; theme: FestiveThemeId; /** Play the festival intro on the first scroll (once per visit). */ intro: boolean; title: string; subtitle: string; popupDelaySeconds: number; repeatMinutes: number };
+/** A line on an in-store bill: price and GST rate are copied from the catalogue when the bill is saved. */
+export type BillLine = { productId: string; variantId: string; name: string; variantName: string; hsn?: string; quantity: number; unitPrice: number; gstRate: number; amount: number };
+export const BILL_PAYMENTS = ["CASH", "UPI", "CARD"] as const;
+export type BillPayment = (typeof BILL_PAYMENTS)[number];
+/** An in-store (counter) bill. Kept apart from online orders. Prices include GST. */
+export type StoreBill = {
+  id: string; seq: number; createdAt: string; cashier: string; cashierId: string;
+  customerName?: string; customerPhone?: string;
+  lines: BillLine[]; items: number;
+  /** Sum of line amounts, before discount. */
+  subtotal: number; discountType: "none" | "amount" | "percent"; discountValue: number; discount: number;
+  /** After discount, before rounding; payable is rounded to the rupee. */
+  total: number; roundOff: number; payable: number;
+  gst: Array<{ rate: number; taxable: number; cgst: number; sgst: number }>;
+  paymentMethod: BillPayment; status: "PAID" | "VOID"; voidReason?: string; voidedBy?: string; voidedAt?: string;
+};
+export type NewBillInput = { lines: Array<{ productId: string; variantId: string; quantity: number }>; discountType?: StoreBill["discountType"]; discountValue?: number; paymentMethod: BillPayment; customerName?: string; customerPhone?: string };
+
 /** A store location shown in the site footer. */
 export type StoreLocation = { id: string; name: string; address: string; phone: string; mapUrl: string };
 export const MAX_LOCATIONS = 4;

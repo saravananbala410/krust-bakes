@@ -163,6 +163,32 @@ export async function downloadReportPdf(report: Report, branding: Branding) {
   heading("Payment methods", "Cancelled orders excluded.");
   table([{ label: "Method", width: 102 }, { label: "Orders", width: 40, align: "right" }, { label: "Revenue", width: CW - 142, align: "right" }], report.payments.map((x) => [x.method === "RAZORPAY" ? "Online (Razorpay)" : pretty(x.method), num(x.orders), rs(x.revenue)]));
 
+  // ---------- Store (counter) sales ----------
+  const st = report.store;
+  heading("Store sales (billing counter)", "Bills made at the shop, kept apart from the online figures above.");
+  ensure(26);
+  const stTiles: Array<[string, string, string]> = [
+    ["Store bills", num(st.bills), st.cancelled ? `${num(st.cancelled)} cancelled` : "none cancelled"],
+    ["Store sales", rs(st.sales), st.discount ? `after ${rs(st.discount)} discount` : "no discounts"],
+    ["Online revenue", rs(s.revenue), `${num(s.orders)} orders`],
+    ["Online + store", rs(s.revenue + st.sales), "total sales"],
+  ];
+  stTiles.forEach(([label, value, sub], i) => {
+    const x = M + i * (tw + 3);
+    doc.setFillColor(...CREAM); doc.setDrawColor(...LINE); doc.setLineWidth(0.25);
+    doc.roundedRect(x, y, tw, th, 2.2, 2.2, "FD");
+    text(label.toUpperCase(), x + 3.5, y + 5.5, { size: 6.5, bold: true, color: MUTED });
+    text(value, x + 3.5, y + 13, { size: value.length > 12 ? 11 : 14, bold: true, serif: true });
+    text(sub, x + 3.5, y + 18, { size: 6.5, color: MUTED, maxWidth: tw - 6 });
+  });
+  y += th + 5;
+  table([{ label: "Paid by", width: 102 }, { label: "Bills", width: 40, align: "right" }, { label: "Sales", width: CW - 142, align: "right" }], st.payments.map((p) => [pretty(p.method), num(p.bills), rs(p.sales)]));
+  if (st.list.length) {
+    heading("Store bills", `${st.list.length} bill${st.list.length === 1 ? "" : "s"} in this period, including cancelled.`);
+    table([{ label: "Date", width: 24 }, { label: "Bill", width: 30 }, { label: "Cashier", width: 50 }, { label: "Items", width: 18, align: "right" }, { label: "Total", width: 28, align: "right" }, { label: "Paid by", width: CW - 150 }],
+      st.list.map((b) => [dayLabel(b.day), b.id, b.cashier, num(b.items), rs(b.payable), b.status === "VOID" ? "Cancelled" : pretty(b.paymentMethod)]));
+  }
+
   // ---------- Day by day ----------
   heading("Day by day");
   table(

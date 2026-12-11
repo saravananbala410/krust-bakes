@@ -1,7 +1,7 @@
 "use client";
 
 import Link from "next/link";
-import { Gift, MapPin, ReceiptText, Sparkles, Activity, Copy, ArrowDown, ArrowLeft, ArrowUp, BadgeIndianRupee, Bell, Check, ChevronRight, CircleDollarSign, ClipboardList, Download, Eye, EyeOff, FileClock, FileText, ImageIcon, KeyRound, LayoutDashboard, LockKeyhole, LogOut, Menu, Package, Pencil, Plus, Receipt, RefreshCw, RotateCcw, Search, Settings, Share2, ShieldCheck, ShoppingBag, Star, Tags, Trash2, Upload, UserPlus, Users, X } from "lucide-react";
+import { Gift, MapPin, Printer, ReceiptText, Sparkles, Activity, Copy, ArrowDown, ArrowLeft, ArrowUp, BadgeIndianRupee, Bell, Check, ChevronRight, CircleDollarSign, ClipboardList, Download, Eye, EyeOff, FileClock, FileText, ImageIcon, KeyRound, LayoutDashboard, LockKeyhole, LogOut, Menu, Package, Pencil, Plus, Receipt, RefreshCw, RotateCcw, Search, Settings, Share2, ShieldCheck, ShoppingBag, Star, Tags, Trash2, Upload, UserPlus, Users, X } from "lucide-react";
 import { FormEvent, useEffect, useMemo, useRef, useState } from "react";
 import { toast } from "sonner";
 import { useAppStore } from "@/lib/app-store";
@@ -11,10 +11,11 @@ import type { Product, Variant } from "@/lib/types";
 import { downloadXlsx } from "@/lib/xlsx";
 import { socialIcons, socialLabels } from "./social-icons";
 import { StoreBillsPanel } from "./billing-counter";
+import { printBill, testBill } from "@/lib/bill-print";
 import { FESTIVE_THEME_IDS, FESTIVE_THEMES, type FestiveThemeId, themeOf, themeStyle } from "@/lib/festive-themes";
 
 type Tab = AdminTab;
-const nav: Array<[Tab, typeof LayoutDashboard]> = [["Overview", LayoutDashboard], ["Visitors", Eye], ["Orders", ClipboardList], ["Store bills", ReceiptText], ["Recycle bin", Trash2], ["Products", Package], ["Categories", Tags], ["Hampers", Gift], ["GST", Receipt], ["Customers & payments", Users], ["Content studio", ImageIcon], ["Social links", Share2], ["Locations", MapPin], ["Settings", Settings], ["Admin users", ShieldCheck], ["History", FileClock]];
+const nav: Array<[Tab, typeof LayoutDashboard]> = [["Overview", LayoutDashboard], ["Visitors", Eye], ["Orders", ClipboardList], ["Store bills", ReceiptText], ["Recycle bin", Trash2], ["Products", Package], ["Categories", Tags], ["Hampers", Gift], ["GST", Receipt], ["Customers & payments", Users], ["Content studio", ImageIcon], ["Social links", Share2], ["Locations", MapPin], ["Printer", Printer], ["Settings", Settings], ["Admin users", ShieldCheck], ["History", FileClock]];
 const POLL_MS = 15000;
 
 export function AdminDashboard() {
@@ -80,6 +81,7 @@ export function AdminDashboard() {
         {tab === "Content studio" && <ContentStudio />}
         {tab === "Social links" && <SocialLinksPanel />}
         {tab === "Locations" && <LocationsPanel />}
+        {tab === "Printer" && <PrinterPanel />}
         {tab === "Store bills" && <div className="space-y-6"><Header title="Store bills" copy="Bills made at the shop counter, kept apart from online orders. Reprint any bill; dev and super admins can cancel one with a reason." action={<a href="/billing" target="_blank" rel="noreferrer" className="action"><ReceiptText size={15} /> Open billing counter</a>} /><StoreBillsPanel /></div>}
         {tab === "Settings" && <StoreSettingsPanel />}
         {tab === "Admin users" && <AdminUsers />}
@@ -402,7 +404,7 @@ function Products() {
     <div className="mt-5 flex h-11 max-w-md items-center gap-2 rounded-xl border border-petal bg-white px-3"><Search size={15} className="text-cocoa" /><input value={query} onChange={(e) => setQuery(e.target.value)} placeholder="Search products" className="w-full bg-transparent text-xs outline-none" /></div>
     <div className="mt-5 grid gap-4 sm:grid-cols-2 xl:grid-cols-3">{shown.map((p) => <article key={p.id} className="lift overflow-hidden rounded-2xl border border-petal bg-white">
       <div className="relative h-36 bg-peach"><img src={p.imageUrl || "/brand/krust-hero.png"} alt="" className="h-full w-full object-cover" style={p.imageUrl === "/brand/krust-hero.png" ? { objectPosition: p.crop } : undefined} /><div className="absolute left-3 top-3 flex gap-1.5"><span className="badge bg-white/90 text-krust">{p.category}</span>{p.featured && <span className="badge bg-krust text-white"><Star size={9} fill="currentColor" /></span>}</div><span className={`badge absolute right-3 top-3 ${p.active !== false ? "bg-mint text-[#2f7a4a]" : "bg-[#eee] text-[#777]"}`}>{p.active !== false ? "Active" : "Off"}</span></div>
-      <div className="p-5"><h3 className="text-xl">{p.name}</h3><p className="mt-1 text-[11px] text-cocoa">{p.variants.map((v) => `${v.name} · ${formatInr(v.price)}`).join("  |  ")}</p>
+      <div className="p-5"><h3 className="text-xl">{p.name}</h3><p className="mt-1 text-[11px] text-cocoa">{p.variants.map((v) => `${v.name ? `${v.name} · ` : ""}${formatInr(v.price)}`).join("  |  ")}</p>
         <div className="mt-4 flex items-center justify-between border-t border-petal pt-4"><span className="badge bg-blush text-krust">GST {p.gstRate}% · HSN {p.hsn}</span><div className="flex gap-1.5"><button onClick={() => void run({ type: "product.save", product: { ...p, active: p.active === false } }, `${p.name} turned ${p.active === false ? "on" : "off"}`)} className="rounded-lg border border-petal px-2.5 py-2 text-[10px] font-bold hover:border-krust">{p.active === false ? "Turn on" : "Turn off"}</button><button onClick={() => setEditing(p)} aria-label={`Edit ${p.name}`} className="grid h-8 w-8 place-items-center rounded-lg bg-krust text-white"><Pencil size={13} /></button><button onClick={() => setEditing({ ...p, id: "", name: `${p.name} (copy)`, active: false })} aria-label={`Duplicate ${p.name}`} title="Duplicate as a new product" className="grid h-8 w-8 place-items-center rounded-lg border border-krust text-krust"><Copy size={13} /></button>{isDev && <button onClick={() => confirm(`Delete ${p.name}? This removes it from the catalogue.`) && void run({ type: "product.delete", id: p.id }, `${p.name} deleted`)} aria-label={`Delete ${p.name}`} className="grid h-8 w-8 place-items-center rounded-lg bg-ink text-white"><Trash2 size={13} /></button>}</div></div>
       </div>
     </article>)}</div>
@@ -720,6 +722,44 @@ function LocationsPanel() {
       </div>
       <button className="action"><Check size={15} /> Save locations</button>
     </form>
+  </div>;
+}
+
+/**
+ * Dev admin: the shop's receipt printer. Bills print through the counter computer's browser and the
+ * printer's own driver; this page keeps the printer details, paper width, a test print and setup steps.
+ */
+function PrinterPanel() {
+  const config = useAppStore((s) => s.config);
+  const run = useDispatch();
+  const [form, setForm] = useState(config.printer ?? { name: "Counter printer", model: "Retsol RTP-82UB", paperWidth: 80 as const });
+  const origin = typeof window === "undefined" ? "https://krustbakes.com" : window.location.origin;
+  const shortcut = `"C:\\Program Files\\Google\\Chrome\\Application\\chrome.exe" --kiosk-printing --user-data-dir="C:\\KrustBilling" --app=${origin}/billing`;
+  const test = () => void printBill(testBill(), config.branding, config.settings, { paperWidth: form.paperWidth, test: true });
+  const copy = () => navigator.clipboard.writeText(shortcut).then(() => toast.success("Shortcut copied"), () => toast.error("Could not copy. Select the text and copy it."));
+  const steps: Array<[string, React.ReactNode]> = [
+    ["Install the printer", <>Install the <b>{form.model || "printer"}</b> driver on the counter computer (from the printer&apos;s CD or the seller), connect it by USB and print Windows&apos; own test page once.</>],
+    ["Make it the default printer", <>Windows Settings → Printers &amp; scanners → choose the printer → <b>Set as default</b>. In <b>Printing preferences</b> pick the {form.paperWidth} mm roll paper size.</>],
+    ["Print a test receipt", <>Press <b>Print test receipt</b> below. In the print window choose the printer, Margins <b>None</b>, Scale <b>100</b>, then print. It should come out as one strip with &ldquo;TEST PRINT&rdquo; at the top.</>],
+    ["One-click printing (no print window)", <>Close Chrome, then make a desktop shortcut with the target below and open the billing counter from it. In that window, <b>Save &amp; print</b> sends the bill straight to the default printer.</>],
+  ];
+  return <div className="max-w-3xl">
+    <Header title="Receipt printer" copy="The billing counter prints receipts through the counter computer's browser and the printer's own driver. Keep the printer details here, test it, and set up one-click printing." action={<button onClick={test} className="action"><Printer size={15} /> Print test receipt</button>} />
+    <form onSubmit={(e) => { e.preventDefault(); void run({ type: "printer.update", printer: form }, "Printer saved"); }} className="mt-6 space-y-4 rounded-2xl border border-petal bg-white p-5">
+      <div className="grid gap-3 sm:grid-cols-2">
+        <Field label="Printer name" value={form.name} maxLength={60} onChange={(e) => setForm({ ...form, name: e.target.value })} placeholder="Counter printer" />
+        <Field label="Model" value={form.model} maxLength={60} onChange={(e) => setForm({ ...form, model: e.target.value })} placeholder="Retsol RTP-82UB" />
+      </div>
+      <div><span className="label">Paper width</span><div className="flex gap-2">{([80, 58] as const).map((w) => <button key={w} type="button" onClick={() => setForm({ ...form, paperWidth: w })} aria-pressed={form.paperWidth === w} className={`h-11 flex-1 rounded-xl border-2 text-sm font-extrabold ${form.paperWidth === w ? "border-krust bg-krust text-white" : "border-petal bg-white"}`}>{w} mm {w === 80 ? "(3 inch)" : "(2 inch)"}</button>)}</div></div>
+      <button className="action"><Check size={15} /> Save printer</button>
+    </form>
+    <section className="mt-6 rounded-2xl border border-petal bg-white p-5">
+      <h3 className="text-lg">Set up the counter computer</h3>
+      <ol className="mt-4 space-y-4">{steps.map(([title, body], i) => <li key={title} className="flex gap-3"><span className="grid h-7 w-7 shrink-0 place-items-center rounded-full bg-krust text-xs font-extrabold text-white">{i + 1}</span><div><p className="text-sm font-extrabold">{title}</p><p className="mt-0.5 text-xs leading-5 text-cocoa">{body}</p></div></li>)}</ol>
+      <div className="mt-4 rounded-xl bg-ink p-3 text-[11px] text-white"><p className="mb-1.5 font-bold text-white/70">Shortcut target (Windows)</p><code className="block break-all font-mono">{shortcut}</code></div>
+      <button onClick={copy} className="action secondary mt-3"><Copy size={14} /> Copy shortcut</button>
+      <p className="mt-4 text-[11px] leading-5 text-cocoa">This printer connects by USB, so it can&apos;t be reached over the internet by an ID; printing always goes through the counter computer it is plugged into. One-click printing only works in the window opened from the shortcut; elsewhere the normal print window appears.</p>
+    </section>
   </div>;
 }
 

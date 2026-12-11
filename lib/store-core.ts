@@ -19,9 +19,9 @@ export type AdminRole = "DEV_ADMIN" | "SUPER_ADMIN" | "SALES_ADMIN" | "BILLING_S
 export const ROLE_LABELS: Record<AdminRole, string> = { DEV_ADMIN: "Dev admin", SUPER_ADMIN: "Super admin", SALES_ADMIN: "Sales admin", BILLING_STAFF: "Billing staff" };
 /** Roles that can use the store billing counter (/billing). */
 export const BILLING_ROLES: AdminRole[] = ["DEV_ADMIN", "SUPER_ADMIN", "BILLING_STAFF"];
-export type AdminTab = "Overview" | "Orders" | "Recycle bin" | "Products" | "Categories" | "Hampers" | "GST" | "Customers & payments" | "Content studio" | "Social links" | "Locations" | "Settings" | "Admin users" | "History" | "Visitors" | "Store bills";
+export type AdminTab = "Overview" | "Orders" | "Recycle bin" | "Products" | "Categories" | "Hampers" | "GST" | "Customers & payments" | "Content studio" | "Social links" | "Locations" | "Printer" | "Settings" | "Admin users" | "History" | "Visitors" | "Store bills";
 export const ROLE_TABS: Record<AdminRole, AdminTab[]> = {
-  DEV_ADMIN: ["Overview", "Visitors", "Orders", "Store bills", "Recycle bin", "Products", "Categories", "Hampers", "GST", "Customers & payments", "Content studio", "Social links", "Locations", "Settings", "Admin users", "History"],
+  DEV_ADMIN: ["Overview", "Visitors", "Orders", "Store bills", "Recycle bin", "Products", "Categories", "Hampers", "GST", "Customers & payments", "Content studio", "Social links", "Locations", "Printer", "Settings", "Admin users", "History"],
   SUPER_ADMIN: ["Overview", "Orders", "Store bills", "Products", "Hampers", "GST", "Customers & payments", "Settings", "History"],
   SALES_ADMIN: ["Orders", "Customers & payments"],
   BILLING_STAFF: ["Store bills"],
@@ -47,7 +47,7 @@ export type Hamper = { id: string; name: string; description: string; imageUrl: 
 /** Festive mode: the hamper popup and the fireworks. */
 export type Festive = { enabled: boolean; fireworks: boolean; theme: FestiveThemeId; /** Play the festival intro on the first scroll (once per visit). */ intro: boolean; title: string; subtitle: string; popupDelaySeconds: number; repeatMinutes: number };
 /** A line on an in-store bill: price and GST rate are copied from the catalogue when the bill is saved. */
-export type BillLine = { productId: string; variantId: string; name: string; variantName: string; hsn?: string; quantity: number; unitPrice: number; gstRate: number; amount: number };
+export type BillLine = { productId: string; variantId: string; name: string; variantName: string; hsn?: string; quantity: number; unitPrice: number; gstRate: number; amount: number; /** A last-minute item typed in at the counter, not from the catalogue. */ custom?: boolean };
 export const BILL_PAYMENTS = ["CASH", "UPI", "CARD"] as const;
 export type BillPayment = (typeof BILL_PAYMENTS)[number];
 /** An in-store (counter) bill. Kept apart from online orders. Prices include GST. */
@@ -60,9 +60,15 @@ export type StoreBill = {
   /** After discount, before rounding; payable is rounded to the rupee. */
   total: number; roundOff: number; payable: number;
   gst: Array<{ rate: number; taxable: number; cgst: number; sgst: number }>;
-  paymentMethod: BillPayment; status: "PAID" | "VOID"; voidReason?: string; voidedBy?: string; voidedAt?: string;
+  paymentMethod: BillPayment;
+  /** Cash bills: what the customer handed over and the change returned. */
+  cashReceived?: number; change?: number;
+  status: "PAID" | "VOID"; voidReason?: string; voidedBy?: string; voidedAt?: string;
 };
-export type NewBillInput = { lines: Array<{ productId: string; variantId: string; quantity: number }>; discountType?: StoreBill["discountType"]; discountValue?: number; paymentMethod: BillPayment; customerName?: string; customerPhone?: string };
+export type NewBillInput = { lines: Array<{ productId: string; variantId: string; quantity: number; custom?: { name: string; price: number; gstRate: number } }>; discountType?: StoreBill["discountType"]; discountValue?: number; paymentMethod: BillPayment; customerName?: string; customerPhone?: string; cashReceived?: number };
+
+/** The shop's receipt printer. Printing goes through the counter computer's browser and printer driver. */
+export type PrinterSettings = { name: string; model: string; paperWidth: 80 | 58 };
 
 /** A store location shown in the site footer. */
 export type StoreLocation = { id: string; name: string; address: string; phone: string; mapUrl: string };
@@ -78,6 +84,8 @@ export type PublicConfig = {
   locations: StoreLocation[];
   /** Map link for the small store button above WhatsApp (blank: first location's map link, or hidden). */
   storeMapUrl: string;
+  /** Billing counter receipt printer (set by the dev admin). */
+  printer: PrinterSettings;
   /** Computed on each request from server secrets; never stored. */
   payments?: { razorpay: boolean };
 };
@@ -107,6 +115,7 @@ export type AdminAction =
   | { type: "settings.update"; patch: Partial<StoreSettings> }
   | { type: "social.update"; links: SocialLinks }
   | { type: "locations.update"; locations: StoreLocation[]; storeMapUrl: string }
+  | { type: "printer.update"; printer: PrinterSettings }
   | { type: "branding.update"; patch: Partial<Branding> }
   | { type: "story.update"; story: Story }
   | { type: "hamper.save"; hamper: Hamper }
@@ -159,7 +168,7 @@ export function seedConfig(): PublicConfig {
       { id: "diwali-mini", name: "Sweet Little Hamper", description: "A small, thoughtful treat that fits every budget.", imageUrl: "/brand/krust-hero.png", price: 599, gstRate: 5, active: true,
         contents: ["Vanilla Tea Cake (200g)", "Walnut Brownies (200g)", "Golden Krust Cakes (4 pcs)", "Festive gift pouch"] },
     ],
-    locations: [], storeMapUrl: "",
+    locations: [], storeMapUrl: "", printer: { name: "Counter printer", model: "Retsol RTP-82UB", paperWidth: 80 },
     festive: { enabled: true, fireworks: true, theme: "diwali", intro: true, title: "Happy Diwali", subtitle: "Light up the festival with our handcrafted gift hampers", popupDelaySeconds: 4, repeatMinutes: 10 },
     settings: { minimumOrder: 750, deliveryFee: 0, gstRates: [0, 5, 18], gstin: "", fssai: "", legalName: "Krust Artisan Bakes", placeOfSupply: "Tamil Nadu (33)", googleClientId: "" },
     socialLinks: { instagram: "https://instagram.com/", facebook: "https://facebook.com/", twitter: "https://x.com/", whatsapp: "https://wa.me/919840477330" },

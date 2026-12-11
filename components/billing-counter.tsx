@@ -1,11 +1,11 @@
 "use client";
 
 import Link from "next/link";
-import { ArrowLeft, Banknote, Eye, CreditCard, FileText, LogOut, Minus, Plus, Printer, ReceiptText, Search, Smartphone, Trash2, UserRound, X } from "lucide-react";
+import { ArrowLeft, Banknote, Eye, CreditCard, FileText, LogOut, Minus, PackagePlus, PauseCircle, Percent, Plus, Printer, ReceiptText, Search, Smartphone, Trash2, UserRound, X } from "lucide-react";
 import { type FormEvent, useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { toast } from "sonner";
 import { useAppStore } from "@/lib/app-store";
-import { printBill, receiptHtml } from "@/lib/bill-print";
+import { printBill, receiptHtml, testBill } from "@/lib/bill-print";
 import { formatInr } from "@/lib/gst";
 import { BILLING_ROLES, galleryOf, sellableCatalog, type BillPayment, type StoreBill } from "@/lib/store-core";
 import type { Product } from "@/lib/types";
@@ -16,7 +16,7 @@ import type { Product } from "@/lib/types";
  * (apart from online orders), which re-checks every price.
  */
 
-type Line = { key: string; productId: string; variantId: string; name: string; variantName: string; unitPrice: number; gstRate: number; quantity: number };
+type Line = { key: string; productId: string; variantId: string; name: string; variantName: string; unitPrice: number; gstRate: number; quantity: number; custom?: { name: string; price: number; gstRate: number } };
 const PAYMENTS: Array<[BillPayment, string, typeof Banknote]> = [["CASH", "Cash", Banknote], ["UPI", "UPI", Smartphone], ["CARD", "Card", CreditCard]];
 const round2 = (n: number) => Math.round((n + Number.EPSILON) * 100) / 100;
 const istToday = () => new Date().toLocaleDateString("en-CA", { timeZone: "Asia/Kolkata" });
@@ -67,36 +67,53 @@ function BillingLogin() {
   </main>;
 }
 
+type Held = { id: string; at: string; lines: Line[]; discountType: "amount" | "percent"; discountValue: string; payment: BillPayment; customerName: string; customerPhone: string };
+const HELD_KEY = "krust-held-bills";
+const readHeld = (): Held[] => { try { return JSON.parse(localStorage.getItem(HELD_KEY) ?? "[]") as Held[]; } catch { return []; } };
+const writeHeld = (list: Held[]) => { try { localStorage.setItem(HELD_KEY, JSON.stringify(list)); } catch { /* storage blocked */ } };
+const QUICK_PERCENT = [5, 10, 15, 20, 25];
+/** Short unique id for held bills and custom lines. */
+const newId = (prefix: string) => `${prefix}${Date.now().toString(36).toUpperCase()}${Math.random().toString(36).slice(2, 5)}`;
+
 function CounterScreen() {
   const { config, me, logout } = useAppStore();
   const products = useMemo(() => sellableCatalog(config).filter((p) => p.active !== false), [config]);
   const categories = useMemo(() => [...new Set(products.map((p) => p.category))], [products]);
+  const gstRates = config.settings.gstRates;
   const [query, setQuery] = useState("");
   const [category, setCategory] = useState("All");
   const [lines, setLines] = useState<Line[]>([]);
-  const [discountType, setDiscountType] = useState<"amount" | "percent">("amount");
+  const [discountType, setDiscountType] = useState<"amount" | "percent">("percent");
   const [discountValue, setDiscountValue] = useState("");
   const [payment, setPayment] = useState<BillPayment>("CASH");
+  const [cashReceived, setCashReceived] = useState("");
   const [customerName, setCustomerName] = useState("");
   const [customerPhone, setCustomerPhone] = useState("");
+  const [customerOpen, setCustomerOpen] = useState(false);
   const [saving, setSaving] = useState(false);
   const [lastBill, setLastBill] = useState<StoreBill | null>(null);
   const [historyOpen, setHistoryOpen] = useState(false);
+  const [customOpen, setCustomOpen] = useState(false);
+  const [heldOpen, setHeldOpen] = useState(false);
+  const [held, setHeld] = useState<Held[]>(() => (typeof window === "undefined" ? [] : readHeld()));
+  const [today, setToday] = useState<{ bills: number; sales: number } | null>(null);
+  const [todayKey, setTodayKey] = useState(0);
   const searchRef = useRef<HTMLInputElement>(null);
   const billRef = useRef<HTMLDivElement>(null);
   const discountNumber = Math.max(0, Number(discountValue) || 0);
   const t = totals(lines, discountValue ? discountType : "none", discountNumber);
+  const cash = Number(cashReceived) || 0;
+  const cashShort = payment === "CASH" && cash > 0 && cash < t.payable;
 
-  // "/" jumps to search, like most tills; Esc clears it.
+  // Today's bills and sales, shown in the header; refreshed after every save.
   useEffect(() => {
-    const onKey = (e: KeyboardEvent) => {
-      const typing = (e.target as HTMLElement)?.closest?.("input, textarea, select");
-      if (e.key === "/" && !typing) { e.preventDefault(); searchRef.current?.focus(); }
-      if (e.key === "Escape" && document.activeElement === searchRef.current) setQuery("");
-    };
-    addEventListener("keydown", onKey);
-    return () => removeEventListener("keydown", onKey);
-  }, []);
+    let alive = true;
+    const day = istToday();
+    fetch(`/api/bills?from=${day}&to=${day}`, { cache: "no-store", credentials: "same-origin" })
+      .then((r) => r.json()).then((b: { bills?: StoreBill[] }) => { if (!alive || !b.bills) return; const paid = b.bills.filter((x) => x.status === "PAID"); setToday({ bills: paid.length, sales: paid.reduce((n, x) => n + x.payable, 0) }); })
+      .catch(() => undefined);
+    return () => { alive = false; };
+  }, [todayKey]);
 
   const shown = useMemo(() => {
     const words = query.toLowerCase().split(/\s+/).filter(Boolean);
@@ -110,20 +127,41 @@ function CounterScreen() {
     setLines((list) => list.some((l) => l.key === key) ? list.map((l) => (l.key === key ? { ...l, quantity: Math.min(999, l.quantity + 1) } : l)) : [...list, { key, productId: p.id, variantId: v.id, name: p.name, variantName: v.name, unitPrice: v.price, gstRate: p.gstRate, quantity: 1 }]);
   }, []);
   const setQty = (key: string, q: number) => setLines((list) => (q <= 0 ? list.filter((l) => l.key !== key) : list.map((l) => (l.key === key ? { ...l, quantity: Math.min(999, Math.floor(q)) } : l))));
-  const reset = () => { setLines([]); setDiscountValue(""); setPayment("CASH"); setCustomerName(""); setCustomerPhone(""); };
+  const reset = () => { setLines([]); setDiscountValue(""); setPayment("CASH"); setCashReceived(""); setCustomerName(""); setCustomerPhone(""); setCustomerOpen(false); };
+
+  function hold() {
+    if (!lines.length) return;
+    const next = [{ id: newId("H"), at: new Date().toISOString(), lines, discountType, discountValue, payment, customerName, customerPhone }, ...held].slice(0, 20);
+    setHeld(next); writeHeld(next); reset();
+    toast.success("Bill put on hold. Resume it from Held bills.");
+    searchRef.current?.focus();
+  }
+  function resume(h: Held) {
+    if (lines.length && !window.confirm("Replace the current bill with the held one? The current bill will be put on hold.")) return;
+    const rest = held.filter((x) => x.id !== h.id);
+    const next = lines.length ? [{ id: newId("H"), at: new Date().toISOString(), lines, discountType, discountValue, payment, customerName, customerPhone }, ...rest] : rest;
+    setLines(h.lines); setDiscountType(h.discountType); setDiscountValue(h.discountValue); setPayment(h.payment); setCustomerName(h.customerName); setCustomerPhone(h.customerPhone); setCustomerOpen(!!(h.customerName || h.customerPhone)); setCashReceived("");
+    setHeld(next); writeHeld(next); setHeldOpen(false);
+  }
+  function dropHeld(id: string) { const next = held.filter((x) => x.id !== id); setHeld(next); writeHeld(next); }
 
   async function save() {
     if (!lines.length || saving) return;
+    if (cashShort) { toast.error(`Cash received is less than ${formatInr(t.payable)}`); return; }
     setSaving(true);
     try {
-      const r = await fetch("/api/bills", { method: "POST", credentials: "same-origin", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ lines: lines.map(({ productId, variantId, quantity }) => ({ productId, variantId, quantity })), discountType: discountValue ? discountType : "none", discountValue: discountNumber, paymentMethod: payment, customerName, customerPhone }) });
-      const body = await r.json();
-      if (!r.ok) throw new Error(body.error ?? "Could not save the bill");
-      const bill = body.bill as StoreBill;
-      setLastBill(bill);
-      reset();
-      toast.success(`Bill ${bill.id} saved · ${formatInr(bill.payable)}`);
-      await printBill(bill, config.branding, config.settings);
+      const body = {
+        lines: lines.map((l) => (l.custom ? { productId: "custom", variantId: l.key, quantity: l.quantity, custom: l.custom } : { productId: l.productId, variantId: l.variantId, quantity: l.quantity })),
+        discountType: discountValue ? discountType : "none", discountValue: discountNumber, paymentMethod: payment, customerName, customerPhone,
+        cashReceived: payment === "CASH" && cash > 0 ? cash : undefined,
+      };
+      const r = await fetch("/api/bills", { method: "POST", credentials: "same-origin", headers: { "Content-Type": "application/json" }, body: JSON.stringify(body) });
+      const res = await r.json();
+      if (!r.ok) throw new Error(res.error ?? "Could not save the bill");
+      const bill = res.bill as StoreBill;
+      setLastBill(bill); reset(); setTodayKey((k) => k + 1);
+      toast.success(`Bill ${bill.id} saved · ${formatInr(bill.payable)}${bill.change ? ` · change ${formatInr(bill.change)}` : ""}`);
+      await printBill(bill, config.branding, config.settings, { paperWidth: config.printer?.paperWidth });
       searchRef.current?.focus();
     } catch (e) {
       toast.error((e as Error).message);
@@ -132,26 +170,47 @@ function CounterScreen() {
     }
   }
 
+  // Keyboard: "/" search · Enter adds the top match · F2 custom item · F9 or Ctrl+Enter save & print · Esc clears search.
+  const saveRef = useRef(save);
+  useEffect(() => { saveRef.current = save; });
+  useEffect(() => {
+    const onKey = (e: KeyboardEvent) => {
+      const typing = (e.target as HTMLElement)?.closest?.("input, textarea, select");
+      if (e.key === "/" && !typing) { e.preventDefault(); searchRef.current?.focus(); }
+      else if (e.key === "F2") { e.preventDefault(); setCustomOpen(true); }
+      else if (e.key === "F9" || (e.key === "Enter" && (e.ctrlKey || e.metaKey))) { e.preventDefault(); void saveRef.current(); }
+      else if (e.key === "Escape" && document.activeElement === searchRef.current) setQuery("");
+    };
+    addEventListener("keydown", onKey);
+    return () => removeEventListener("keydown", onKey);
+  }, []);
+
   const qtyIn = (key: string) => lines.find((l) => l.key === key)?.quantity ?? 0;
   const canAdmin = me?.role === "DEV_ADMIN" || me?.role === "SUPER_ADMIN";
+  const cashChips = [...new Set([t.payable, Math.ceil(t.payable / 50) * 50, Math.ceil(t.payable / 100) * 100, Math.ceil(t.payable / 500) * 500, 2000].filter((n) => n >= t.payable && n > 0))].slice(0, 4);
 
   return <main className="min-h-screen bg-cream pb-24 text-ink lg:pb-0">
     <header className="sticky top-0 z-30 border-b border-petal bg-white/95 backdrop-blur">
-      <div className="mx-auto flex h-16 max-w-[1600px] items-center gap-3 px-3 sm:px-5">
+      <div className="mx-auto flex h-16 max-w-[1600px] items-center gap-2 px-3 sm:gap-3 sm:px-5">
         <img src={config.branding.logoUrl} alt="" className="h-10 w-10 shrink-0 rounded-xl object-contain" />
-        <div className="min-w-0 flex-1"><p className="truncate font-display text-lg leading-tight sm:text-xl">Billing counter</p><p className="truncate text-[11px] font-semibold text-cocoa">{config.branding.storeName}</p></div>
+        <div className="min-w-0 flex-1"><p className="truncate font-display text-lg leading-tight sm:text-xl">Billing counter</p><p className="truncate text-[11px] font-semibold text-cocoa">{config.branding.storeName}{today && <> · Today: <b className="text-ink">{today.bills} bill{today.bills === 1 ? "" : "s"} · {formatInr(today.sales)}</b></>}</p></div>
+        <button onClick={() => void printBill(testBill(), config.branding, config.settings, { paperWidth: config.printer?.paperWidth, test: true })} title={`Test print on ${config.printer?.name ?? "printer"}${config.printer?.model ? ` (${config.printer.model})` : ""} · ${config.printer?.paperWidth ?? 80} mm`} className="hidden h-10 items-center gap-1.5 rounded-full border border-petal bg-white px-3 text-xs font-bold hover:border-krust hover:text-krust sm:flex"><Printer size={15} /><span className="hidden xl:inline">Test print</span></button>
+        <button onClick={() => setHeldOpen(true)} className="relative flex h-10 items-center gap-1.5 rounded-full border border-petal bg-white px-3 text-xs font-bold hover:border-krust hover:text-krust"><PauseCircle size={15} /><span className="hidden sm:inline">Held</span>{held.length > 0 && <span className="grid h-5 min-w-5 place-items-center rounded-full bg-krust px-1 text-[10px] text-white">{held.length}</span>}</button>
         <button onClick={() => setHistoryOpen(true)} className="flex h-10 items-center gap-1.5 rounded-full border border-petal bg-white px-3 text-xs font-bold hover:border-krust hover:text-krust"><FileText size={15} /><span className="hidden sm:inline">Today&apos;s bills</span></button>
-        {canAdmin && <Link href="/admin" className="hidden h-10 items-center gap-1.5 rounded-full border border-petal bg-white px-3 text-xs font-bold hover:border-krust hover:text-krust sm:flex"><ArrowLeft size={14} /> Admin</Link>}
-        <button onClick={() => void logout()} aria-label="Sign out" className="grid h-10 w-10 place-items-center rounded-full border border-petal bg-white hover:border-krust hover:text-krust"><LogOut size={15} /></button>
+        {canAdmin && <Link href="/admin" className="hidden h-10 items-center gap-1.5 rounded-full border border-petal bg-white px-3 text-xs font-bold hover:border-krust hover:text-krust md:flex"><ArrowLeft size={14} /> Admin</Link>}
+        <button onClick={() => void logout()} aria-label="Sign out" title="Sign out" className="grid h-10 w-10 place-items-center rounded-full border border-petal bg-white hover:border-krust hover:text-krust"><LogOut size={15} /></button>
       </div>
     </header>
 
-    <div className="mx-auto grid max-w-[1600px] gap-4 p-3 sm:p-5 lg:grid-cols-[1fr_420px] lg:items-start">
+    <div className="mx-auto grid max-w-[1600px] gap-4 p-3 sm:p-5 lg:grid-cols-[1fr_440px] lg:items-start">
       {/* Products */}
       <section className="min-w-0">
-        <label className="flex h-12 items-center gap-3 rounded-full border-2 border-petal bg-white px-4 focus-within:border-krust"><Search size={18} className="text-cocoa" /><input ref={searchRef} autoFocus value={query} onChange={(e) => setQuery(e.target.value)} placeholder="Search products  ( / )" className="min-w-0 flex-1 bg-transparent text-sm outline-none" />{query && <button onClick={() => setQuery("")} aria-label="Clear search" className="text-cocoa hover:text-krust"><X size={16} /></button>}</label>
+        <div className="flex gap-2">
+          <label className="flex h-12 flex-1 items-center gap-3 rounded-full border-2 border-petal bg-white px-4 focus-within:border-krust"><Search size={18} className="text-cocoa" /><input ref={searchRef} autoFocus value={query} onChange={(e) => setQuery(e.target.value)} onKeyDown={(e) => { if (e.key === "Enter" && shown[0]) { e.preventDefault(); add(shown[0], shown[0].variants[0].id); setQuery(""); } }} placeholder="Search products · Enter adds the top match" className="min-w-0 flex-1 bg-transparent text-sm outline-none" />{query && <button onClick={() => setQuery("")} aria-label="Clear search" className="text-cocoa hover:text-krust"><X size={16} /></button>}</label>
+          <button onClick={() => setCustomOpen(true)} title="Custom item (F2)" className="flex h-12 shrink-0 items-center gap-1.5 rounded-full border-2 border-dashed border-krust bg-white px-4 text-sm font-extrabold text-krust transition hover:bg-blush"><PackagePlus size={17} /><span className="hidden sm:inline">Custom item</span></button>
+        </div>
         <div className="no-scrollbar mt-3 flex gap-2 overflow-x-auto pb-1">{["All", ...categories].map((c) => <button key={c} onClick={() => setCategory(c)} className={`shrink-0 rounded-full border px-3.5 py-1.5 text-xs font-bold transition ${category === c ? "border-krust bg-krust text-white" : "border-petal bg-white text-cocoa hover:border-krust hover:text-krust"}`}>{c}</button>)}</div>
-        <div className="mt-3 grid grid-cols-2 gap-2.5 sm:grid-cols-3 xl:grid-cols-4">
+        <div className="mt-3 grid grid-cols-2 gap-2.5 sm:grid-cols-3 xl:grid-cols-4 2xl:grid-cols-5">
           {shown.map((p) => {
             const inBill = p.variants.reduce((n, v) => n + qtyIn(`${p.id}:${v.id}`), 0);
             const photo = galleryOf(p)[0];
@@ -159,52 +218,77 @@ function CounterScreen() {
               {inBill > 0 && <span className="absolute right-2 top-2 z-10 grid h-7 min-w-7 place-items-center rounded-full bg-krust px-1.5 text-xs font-extrabold text-white shadow-lg ring-2 ring-white">{inBill}</span>}
               {/* Tapping the photo adds the first size, like tapping the product on a till. */}
               <button type="button" onClick={() => add(p, p.variants[0]?.id ?? "")} aria-label={`Add ${p.name}`} className="relative block aspect-[16/10] w-full overflow-hidden bg-peach">
-                {photo ? <img src={photo} alt="" loading="lazy" decoding="async" className="h-full w-full object-cover transition duration-300 hover:scale-105" style={{ objectPosition: p.crop || "50% 50%" }} />
-                  : <span className="grid h-full w-full place-items-center font-display text-3xl text-krust/60">{p.name.slice(0, 1)}</span>}
+                <TilePhoto src={photo} name={p.name} crop={p.crop} />
               </button>
               <div className="flex flex-1 flex-col p-3 pt-2.5">
-              <p className="line-clamp-2 text-sm font-extrabold leading-tight">{p.name}</p>
-              <p className="mt-0.5 truncate text-[10px] font-semibold uppercase tracking-wider text-cocoa">{p.category}{p.eggless ? " · Eggless" : ""}</p>
-              <div className="mt-auto flex flex-wrap gap-1.5 pt-2.5">{p.variants.map((v) => <button key={v.id} onClick={() => add(p, v.id)} className="rounded-lg bg-blush px-2 py-1.5 text-left text-[11px] font-bold text-krust-deep transition hover:bg-krust hover:text-white active:scale-95"><span className="block leading-tight">{v.name}</span><span className="block text-xs">{formatInr(v.price)}</span></button>)}</div>
+                <p className="line-clamp-2 text-sm font-extrabold leading-tight">{p.name}</p>
+                <p className="mt-0.5 truncate text-[10px] font-semibold uppercase tracking-wider text-cocoa">{p.category}</p>
+                <div className="mt-auto flex flex-wrap gap-1.5 pt-2.5">{p.variants.map((v) => <button key={v.id} onClick={() => add(p, v.id)} className="rounded-lg bg-blush px-2 py-1.5 text-left text-[11px] font-bold text-krust-deep transition hover:bg-krust hover:text-white active:scale-95">{v.name && <span className="block leading-tight">{v.name}</span>}<span className="block text-xs">{formatInr(v.price)}</span></button>)}</div>
               </div>
             </div>;
           })}
         </div>
-        {!shown.length && <div className="mt-6 rounded-3xl border border-dashed border-petal py-14 text-center text-sm text-cocoa">No products match. Try another word.</div>}
+        {!shown.length && <div className="mt-6 rounded-3xl border border-dashed border-petal py-14 text-center text-sm text-cocoa">No products match.{query && <> <button onClick={() => setCustomOpen(true)} className="font-bold text-krust underline">Add &ldquo;{query}&rdquo; as a custom item</button></>}</div>}
       </section>
 
       {/* Bill */}
       <aside ref={billRef} className="rounded-3xl border-2 border-krust bg-white lg:sticky lg:top-20 lg:flex lg:max-h-[calc(100vh-6rem)] lg:flex-col">
-        <div className="flex items-center justify-between border-b border-petal px-4 py-3"><p className="font-display text-xl">Current bill</p>{lines.length > 0 && <button onClick={reset} className="text-xs font-bold text-cocoa hover:text-krust">Clear</button>}</div>
-        <div className="min-h-24 flex-1 overflow-y-auto px-4 py-2">
+        <div className="flex items-center justify-between border-b border-petal px-4 py-3">
+          <p className="font-display text-xl">Current bill {t.items > 0 && <span className="ml-1 align-middle text-xs font-bold text-cocoa">· {t.items} item{t.items === 1 ? "" : "s"}</span>}</p>
+          {lines.length > 0 && <div className="flex gap-3 text-xs font-bold"><button onClick={hold} className="text-cocoa hover:text-krust">Hold</button><button onClick={() => window.confirm("Clear this bill?") && reset()} className="text-cocoa hover:text-krust">Clear</button></div>}
+        </div>
+        <div className="min-h-0 flex-1 lg:overflow-y-auto">
+        <div className="px-4 py-1">
           {lines.map((l) => <div key={l.key} className="flex items-center gap-2 border-b border-petal/60 py-2.5 last:border-0">
-            <div className="min-w-0 flex-1"><p className="truncate text-sm font-bold">{l.name}</p><p className="text-[11px] text-cocoa">{l.variantName} · {formatInr(l.unitPrice)}</p></div>
-            <div className="flex h-9 items-center rounded-full border border-petal bg-cream"><button onClick={() => setQty(l.key, l.quantity - 1)} aria-label={`One less ${l.name}`} className="grid h-full w-8 place-items-center"><Minus size={13} /></button><input value={l.quantity} onChange={(e) => setQty(l.key, Number(e.target.value.replace(/\D/g, "")) || 0)} inputMode="numeric" aria-label={`Quantity of ${l.name}`} className="w-8 bg-transparent text-center text-xs font-extrabold outline-none" /><button onClick={() => setQty(l.key, l.quantity + 1)} aria-label={`One more ${l.name}`} className="grid h-full w-8 place-items-center"><Plus size={13} /></button></div>
+            <div className="min-w-0 flex-1"><p className="truncate text-sm font-bold">{l.name}{l.custom && <span className="badge ml-1.5 bg-butter !px-1.5 !py-0.5 align-middle text-[9px] text-cocoa">Custom</span>}</p><p className="text-[11px] text-cocoa">{l.variantName ? `${l.variantName} · ` : ""}{formatInr(l.unitPrice)}{l.custom ? ` · GST ${l.gstRate}%` : ""}</p></div>
+            <div className="flex h-9 items-center rounded-full border border-petal bg-cream"><button onClick={() => setQty(l.key, l.quantity - 1)} aria-label={`One less ${l.name}`} className="grid h-full w-8 place-items-center"><Minus size={13} /></button><input value={l.quantity} onChange={(e) => setQty(l.key, Number(e.target.value.replace(/\D/g, "")) || 0)} onFocus={(e) => e.target.select()} inputMode="numeric" aria-label={`Quantity of ${l.name}`} className="w-8 bg-transparent text-center text-xs font-extrabold outline-none" /><button onClick={() => setQty(l.key, l.quantity + 1)} aria-label={`One more ${l.name}`} className="grid h-full w-8 place-items-center"><Plus size={13} /></button></div>
             <span className="w-16 text-right text-sm font-bold">{formatInr(l.unitPrice * l.quantity)}</span>
             <button onClick={() => setQty(l.key, 0)} aria-label={`Remove ${l.name}`} className="grid h-8 w-8 place-items-center rounded-full text-cocoa hover:bg-blush hover:text-krust"><Trash2 size={14} /></button>
           </div>)}
-          {!lines.length && <p className="py-8 text-center text-sm text-cocoa">Tap a product size to add it to the bill.</p>}
+          {!lines.length && <div className="py-8 text-center text-sm text-cocoa"><ReceiptText className="mx-auto mb-2 text-petal" size={30} />Tap a product to add it.<br /><span className="text-[11px]">Not in the list? Use <b>Custom item</b> (F2).</span></div>}
         </div>
+
         <div className="space-y-3 border-t border-petal px-4 py-3">
-          <div className="grid grid-cols-2 gap-2">
+          {/* Customer (optional) */}
+          {customerOpen || customerName || customerPhone ? <div className="grid grid-cols-2 gap-2">
             <label className="relative"><UserRound size={14} className="absolute left-3 top-1/2 -translate-y-1/2 text-cocoa" /><input value={customerName} onChange={(e) => setCustomerName(e.target.value)} maxLength={60} placeholder="Customer name" className="input h-10 pl-8 text-xs" /></label>
-            <input value={customerPhone} onChange={(e) => setCustomerPhone(e.target.value.replace(/[^\d+ ]/g, ""))} maxLength={15} inputMode="tel" placeholder="Phone (optional)" className="input h-10 text-xs" />
+            <input value={customerPhone} onChange={(e) => setCustomerPhone(e.target.value.replace(/[^\d+ ]/g, ""))} maxLength={15} inputMode="tel" placeholder="Phone" className="input h-10 text-xs" />
+          </div> : <button onClick={() => setCustomerOpen(true)} className="flex items-center gap-1.5 text-xs font-bold text-cocoa hover:text-krust"><UserRound size={14} /> Add customer name / phone (optional)</button>}
+
+          {/* Discount */}
+          <div className="rounded-2xl border border-petal p-3">
+            <div className="flex items-center justify-between"><span className="flex items-center gap-1.5 text-xs font-extrabold"><Percent size={14} className="text-krust" /> Discount</span>
+              <div className="flex rounded-full bg-cream p-0.5 text-xs font-extrabold">{(["percent", "amount"] as const).map((d) => <button key={d} onClick={() => setDiscountType(d)} aria-pressed={discountType === d} className={`rounded-full px-3 py-1 ${discountType === d ? "bg-white text-krust shadow" : "text-cocoa"}`}>{d === "percent" ? "%" : "₹"}</button>)}</div></div>
+            <div className="mt-2 flex items-center gap-2">
+              {discountType === "percent" && <div className="flex gap-1">{QUICK_PERCENT.map((n) => <button key={n} onClick={() => setDiscountValue(discountValue === String(n) ? "" : String(n))} className={`h-9 rounded-lg px-2 text-xs font-bold transition ${discountValue === String(n) ? "bg-krust text-white" : "bg-cream text-cocoa hover:bg-blush"}`}>{n}%</button>)}</div>}
+              <input value={discountValue} onChange={(e) => setDiscountValue(e.target.value.replace(/[^\d.]/g, ""))} inputMode="decimal" placeholder={discountType === "percent" ? "Other %" : "₹ off"} aria-label="Discount value" className="input h-9 min-w-0 flex-1 text-right text-sm" />
+            </div>
+            {t.discount > 0 && <p className="mt-1.5 text-right text-[11px] font-bold text-[#2f7a4a]">Customer saves {formatInr(t.discount)}{discountType === "percent" ? ` (${Math.min(100, discountNumber)}%)` : ""}</p>}
           </div>
-          <div className="flex items-center gap-2">
-            <span className="text-xs font-bold text-cocoa">Discount</span>
-            <div className="flex rounded-full bg-cream p-0.5 text-xs font-extrabold">{(["amount", "percent"] as const).map((d) => <button key={d} onClick={() => setDiscountType(d)} className={`rounded-full px-3 py-1 ${discountType === d ? "bg-white text-krust shadow" : "text-cocoa"}`}>{d === "amount" ? "₹" : "%"}</button>)}</div>
-            <input value={discountValue} onChange={(e) => setDiscountValue(e.target.value.replace(/[^\d.]/g, ""))} inputMode="decimal" placeholder="0" className="input h-9 flex-1 text-right text-sm" />
-          </div>
+
+          {/* Payment */}
           <div className="grid grid-cols-3 gap-2">{PAYMENTS.map(([m, label, Icon]) => <button key={m} onClick={() => setPayment(m)} aria-pressed={payment === m} className={`flex h-11 items-center justify-center gap-1.5 rounded-xl border-2 text-xs font-extrabold transition ${payment === m ? "border-krust bg-krust text-white" : "border-petal bg-white text-ink hover:border-krust"}`}><Icon size={15} /> {label}</button>)}</div>
+          {payment === "CASH" && t.payable > 0 && <div className="rounded-2xl bg-cream p-3">
+            <div className="flex items-center gap-2"><span className="text-xs font-bold text-cocoa">Cash received</span><input value={cashReceived} onChange={(e) => setCashReceived(e.target.value.replace(/[^\d.]/g, ""))} inputMode="decimal" placeholder="₹" aria-label="Cash received" className="input h-9 min-w-0 flex-1 text-right text-sm" /></div>
+            <div className="mt-2 flex flex-wrap gap-1.5">{cashChips.map((n) => <button key={n} onClick={() => setCashReceived(String(n))} className="h-8 rounded-lg bg-white px-2.5 text-xs font-bold text-cocoa ring-1 ring-petal hover:text-krust hover:ring-krust">{n === t.payable ? "Exact" : formatInr(n)}</button>)}</div>
+            {cash > 0 && <p className={`mt-2 flex justify-between text-sm font-extrabold ${cashShort ? "text-krust" : "text-[#2f7a4a]"}`}><span>{cashShort ? "Short by" : "Change to return"}</span><span>{formatInr(Math.abs(cash - t.payable))}</span></p>}
+          </div>}
+
+        </div>
+        </div>
+
+        {/* Totals and the main action stay in view while the bill scrolls. */}
+        <div className="space-y-2 border-t-2 border-petal bg-white px-4 py-3 lg:rounded-b-3xl">
           <div className="space-y-1 rounded-2xl bg-cream p-3 text-xs">
-            <div className="flex justify-between"><span className="text-cocoa">Subtotal ({t.items} item{t.items === 1 ? "" : "s"})</span><span className="font-bold">{formatInr(t.subtotal)}</span></div>
+            <div className="flex justify-between"><span className="text-cocoa">Subtotal</span><span className="font-bold">{formatInr(t.subtotal)}</span></div>
             {t.discount > 0 && <div className="flex justify-between text-krust"><span>Discount</span><span className="font-bold">-₹{t.discount.toLocaleString("en-IN")}</span></div>}
             <div className="flex justify-between"><span className="text-cocoa">GST included</span><span>₹{t.gst.toLocaleString("en-IN", { minimumFractionDigits: 2, maximumFractionDigits: 2 })}</span></div>
             {t.roundOff !== 0 && <div className="flex justify-between"><span className="text-cocoa">Round off</span><span>{t.roundOff > 0 ? "+" : ""}{t.roundOff.toFixed(2)}</span></div>}
             <div className="flex items-end justify-between border-t border-petal pt-1.5"><span className="font-bold">Total</span><span className="font-display text-3xl">{formatInr(t.payable)}</span></div>
           </div>
-          <button onClick={() => void save()} disabled={!lines.length || saving} className="flex h-14 w-full items-center justify-center gap-2 rounded-2xl bg-krust text-base font-extrabold text-white shadow-lg transition hover:bg-krust-deep disabled:cursor-not-allowed disabled:opacity-50"><Printer size={18} /> {saving ? "Saving…" : `Save & print · ${formatInr(t.payable)}`}</button>
-          {lastBill && <div className="flex items-center justify-between rounded-xl bg-mint px-3 py-2 text-xs font-bold text-[#2f7a4a]"><span>Last bill {lastBill.id} · {formatInr(lastBill.payable)}</span><button onClick={() => void printBill(lastBill, config.branding, config.settings)} className="flex items-center gap-1 underline"><Printer size={12} /> Print again</button></div>}
+          <button onClick={() => void save()} disabled={!lines.length || saving || cashShort} title="Save & print (F9)" className="flex h-14 w-full items-center justify-center gap-2 rounded-2xl bg-krust text-base font-extrabold text-white shadow-lg transition hover:bg-krust-deep disabled:cursor-not-allowed disabled:opacity-50"><Printer size={18} /> {saving ? "Saving…" : `Save & print · ${formatInr(t.payable)}`}</button>
+          <p className="hidden text-center text-[10px] text-cocoa lg:block"><kbd className="rounded bg-cream px-1">/</kbd> search · <kbd className="rounded bg-cream px-1">Enter</kbd> add top match · <kbd className="rounded bg-cream px-1">F2</kbd> custom item · <kbd className="rounded bg-cream px-1">F9</kbd> save &amp; print</p>
+          {lastBill && <div className="flex items-center justify-between rounded-xl bg-mint px-3 py-2 text-xs font-bold text-[#2f7a4a]"><span>Last bill {lastBill.id} · {formatInr(lastBill.payable)}{lastBill.change ? ` · change ${formatInr(lastBill.change)}` : ""}</span><button onClick={() => void printBill(lastBill, config.branding, config.settings, { paperWidth: config.printer?.paperWidth })} className="flex items-center gap-1 underline"><Printer size={12} /> Print again</button></div>}
         </div>
       </aside>
     </div>
@@ -212,10 +296,60 @@ function CounterScreen() {
     {/* Phones and tablets: total and a jump to the bill */}
     {lines.length > 0 && <button onClick={() => billRef.current?.scrollIntoView({ behavior: "smooth", block: "start" })} className="fixed inset-x-3 bottom-3 z-30 flex h-14 items-center justify-between rounded-2xl bg-ink px-5 text-white shadow-2xl lg:hidden"><span className="text-sm font-bold">{t.items} item{t.items === 1 ? "" : "s"}</span><span className="text-lg font-extrabold">{formatInr(t.payable)} · View bill</span></button>}
 
-    {historyOpen && <div className="fixed inset-0 z-50 flex justify-end bg-ink/40 backdrop-blur-sm" role="dialog" aria-modal="true" aria-label="Today's bills"><button onClick={() => setHistoryOpen(false)} className="absolute inset-0 cursor-default" aria-label="Close" />
-      <div className="relative h-full w-full max-w-xl overflow-y-auto bg-cream p-4 shadow-2xl sm:p-6"><div className="mb-4 flex items-center justify-between"><h2 className="text-2xl">Store bills</h2><button onClick={() => setHistoryOpen(false)} aria-label="Close" className="grid h-10 w-10 place-items-center rounded-full border border-petal bg-white"><X size={16} /></button></div><StoreBillsPanel compact /></div>
-    </div>}
+    {customOpen && <CustomItemDialog gstRates={gstRates} initialName={shown.length ? "" : query} onClose={() => setCustomOpen(false)} onAdd={(c, quantity) => { setLines((list) => [...list, { key: newId("custom-"), productId: "custom", variantId: "", name: c.name, variantName: "", unitPrice: c.price, gstRate: c.gstRate, quantity, custom: c }]); setCustomOpen(false); setQuery(""); toast.success(`${c.name} added`); searchRef.current?.focus(); }} />}
+
+    {heldOpen && <Drawer title="Held bills" onClose={() => setHeldOpen(false)}>
+      {held.map((h) => { const ht = totals(h.lines, h.discountValue ? h.discountType : "none", Number(h.discountValue) || 0); return <div key={h.id} className="flex items-center gap-3 rounded-2xl border border-petal bg-white px-4 py-3">
+        <div className="min-w-0 flex-1"><p className="text-sm font-extrabold">{h.customerName || "Walk-in customer"} <span className="text-xs font-semibold text-cocoa">· {new Date(h.at).toLocaleTimeString("en-IN", { hour: "2-digit", minute: "2-digit" })}</span></p><p className="truncate text-[11px] text-cocoa">{ht.items} item{ht.items === 1 ? "" : "s"} · {h.lines.map((l) => l.name).join(", ")}</p></div>
+        <p className="font-display text-lg">{formatInr(ht.payable)}</p>
+        <button onClick={() => resume(h)} className="h-9 rounded-lg bg-krust px-3 text-xs font-bold text-white">Resume</button>
+        <button onClick={() => window.confirm("Delete this held bill?") && dropHeld(h.id)} aria-label="Delete held bill" className="grid h-9 w-9 place-items-center rounded-lg border border-petal text-cocoa hover:text-krust"><Trash2 size={14} /></button>
+      </div>; })}
+      {!held.length && <p className="rounded-2xl border border-dashed border-petal py-10 text-center text-sm text-cocoa">No bills on hold. Use <b>Hold</b> on a bill to serve another customer first.</p>}
+      <p className="text-[11px] text-cocoa">Held bills are kept on this computer only, until they are resumed or deleted.</p>
+    </Drawer>}
+
+    {historyOpen && <Drawer title="Store bills" onClose={() => setHistoryOpen(false)}><StoreBillsPanel compact /></Drawer>}
   </main>;
+}
+
+/** Product photo for a tile; falls back to the first letter when there is no photo or it fails to load. */
+function TilePhoto({ src, name, crop }: { src?: string; name: string; crop?: string }) {
+  const [failed, setFailed] = useState(false);
+  if (!src || failed) return <span className="grid h-full w-full place-items-center font-display text-3xl text-krust/60">{name.slice(0, 1)}</span>;
+  return <img src={src} alt="" loading="lazy" decoding="async" onError={() => setFailed(true)} className="h-full w-full object-cover transition duration-300 hover:scale-105" style={{ objectPosition: crop || "50% 50%" }} />;
+}
+
+/** Side panel used for held bills and today's bills. */
+function Drawer({ title, onClose, children }: { title: string; onClose: () => void; children: React.ReactNode }) {
+  useEffect(() => { const esc = (e: KeyboardEvent) => e.key === "Escape" && onClose(); addEventListener("keydown", esc); return () => removeEventListener("keydown", esc); }, [onClose]);
+  return <div className="fixed inset-0 z-50 flex justify-end bg-ink/40 backdrop-blur-sm" role="dialog" aria-modal="true" aria-label={title}><button onClick={onClose} className="absolute inset-0 cursor-default" aria-label="Close" />
+    <div className="relative h-full w-full max-w-xl space-y-3 overflow-y-auto bg-cream p-4 shadow-2xl sm:p-6"><div className="mb-2 flex items-center justify-between"><h2 className="text-2xl">{title}</h2><button onClick={onClose} aria-label="Close" className="grid h-10 w-10 place-items-center rounded-full border border-petal bg-white"><X size={16} /></button></div>{children}</div>
+  </div>;
+}
+
+/** Last-minute item that is not in the catalogue (new or seasonal product): name, price, quantity and GST. */
+function CustomItemDialog({ gstRates, initialName, onAdd, onClose }: { gstRates: number[]; initialName: string; onAdd: (c: { name: string; price: number; gstRate: number }, quantity: number) => void; onClose: () => void }) {
+  const [name, setName] = useState(initialName);
+  const [price, setPrice] = useState("");
+  const [qty, setQty] = useState("1");
+  const [gst, setGst] = useState(gstRates.includes(5) ? 5 : gstRates[0] ?? 0);
+  useEffect(() => { const esc = (e: KeyboardEvent) => e.key === "Escape" && onClose(); addEventListener("keydown", esc); return () => removeEventListener("keydown", esc); }, [onClose]);
+  const p = Number(price), q = Math.floor(Number(qty));
+  const valid = name.trim().length >= 2 && p > 0 && p <= 100000 && q >= 1 && q <= 999;
+  return <div className="fixed inset-0 z-[60] grid place-items-center bg-ink/50 p-4 backdrop-blur-sm" role="dialog" aria-modal="true" aria-label="Add custom item">
+    <button onClick={onClose} className="absolute inset-0 cursor-default" aria-label="Close" />
+    <form onSubmit={(e) => { e.preventDefault(); if (valid) onAdd({ name: name.trim(), price: Math.round(p * 100) / 100, gstRate: gst }, q); }} className="relative w-full max-w-md rounded-3xl border-2 border-krust bg-white p-6 shadow-2xl">
+      <div className="flex items-start justify-between"><div><p className="font-display text-2xl">Custom item</p><p className="mt-0.5 text-xs text-cocoa">For a new or seasonal product that isn&apos;t in the list yet. It is added to this bill only.</p></div><button type="button" onClick={onClose} aria-label="Close" className="grid h-9 w-9 shrink-0 place-items-center rounded-full border border-petal"><X size={15} /></button></div>
+      <label className="mt-5 block"><span className="label">Item name</span><input autoFocus value={name} onChange={(e) => setName(e.target.value)} maxLength={60} placeholder="e.g. Christmas Plum Cake (500g)" className="input" /></label>
+      <div className="mt-3 grid grid-cols-2 gap-3">
+        <label><span className="label">Price (₹, incl. GST)</span><input value={price} onChange={(e) => setPrice(e.target.value.replace(/[^\d.]/g, ""))} inputMode="decimal" placeholder="0" className="input text-right" /></label>
+        <label><span className="label">Quantity</span><input value={qty} onChange={(e) => setQty(e.target.value.replace(/\D/g, ""))} onFocus={(e) => e.target.select()} inputMode="numeric" className="input text-right" /></label>
+      </div>
+      <div className="mt-3"><span className="label">GST</span><div className="flex gap-2">{gstRates.map((r) => <button key={r} type="button" onClick={() => setGst(r)} aria-pressed={gst === r} className={`h-10 flex-1 rounded-xl border-2 text-xs font-extrabold ${gst === r ? "border-krust bg-krust text-white" : "border-petal bg-white"}`}>{r}%</button>)}</div></div>
+      <button disabled={!valid} className="action mt-5 h-12 w-full justify-center text-sm disabled:opacity-50"><Plus size={16} /> Add {q > 1 ? `${q} × ` : ""}to bill{valid ? ` · ${formatInr(p * q)}` : ""}</button>
+    </form>
+  </div>;
 }
 
 /** List of store bills with totals, reprint and (for dev/super admins) cancel. Used at the counter and in admin. */
@@ -263,7 +397,7 @@ export function StoreBillsPanel({ compact = false }: { compact?: boolean }) {
       <div className="min-w-0 flex-1"><p className="text-sm font-extrabold">{b.id} {b.status === "VOID" && <span className="badge ml-1 bg-[#eee] text-[#666]">Cancelled</span>}</p><p className="truncate text-[11px] text-cocoa">{new Date(b.createdAt).toLocaleString("en-IN", { day: "numeric", month: "short", hour: "2-digit", minute: "2-digit", timeZone: "Asia/Kolkata" })} · {b.items} item{b.items === 1 ? "" : "s"} · {b.paymentMethod} · {b.cashier}{b.customerName ? ` · ${b.customerName}` : ""}{b.voidReason ? ` · ${b.voidReason}` : ""}</p></div>
       <p className="font-display text-lg">{formatInr(b.payable)}</p>
       <button onClick={() => setViewing(b)} className="flex h-8 items-center gap-1 rounded-lg border border-petal bg-white px-2.5 text-[11px] font-bold hover:border-krust hover:text-krust"><Eye size={12} /> View</button>
-      <button onClick={() => void printBill(b, config.branding, config.settings)} className="flex h-8 items-center gap-1 rounded-lg bg-ink px-2.5 text-[11px] font-bold text-white"><Printer size={12} /> Print</button>
+      <button onClick={() => void printBill(b, config.branding, config.settings, { paperWidth: config.printer?.paperWidth })} className="flex h-8 items-center gap-1 rounded-lg bg-ink px-2.5 text-[11px] font-bold text-white"><Printer size={12} /> Print</button>
       {canVoid && b.status === "PAID" && <button onClick={() => void cancel(b)} className="h-8 rounded-lg border border-petal px-2.5 text-[11px] font-bold text-krust hover:border-krust">Cancel</button>}
     </div>)}</div>
     {viewing && <div className="fixed inset-0 z-[60] grid place-items-center bg-ink/50 p-4 backdrop-blur-sm" role="dialog" aria-modal="true" aria-label={`Bill ${viewing.id}`}>
@@ -271,8 +405,8 @@ export function StoreBillsPanel({ compact = false }: { compact?: boolean }) {
       <div className="relative flex max-h-[92vh] w-full max-w-[380px] flex-col overflow-hidden rounded-3xl bg-white shadow-2xl">
         <div className="flex items-center justify-between border-b border-petal px-4 py-3"><p className="font-display text-xl">Bill {viewing.id}</p><button onClick={() => setViewing(null)} aria-label="Close" className="grid h-9 w-9 place-items-center rounded-full border border-petal"><X size={15} /></button></div>
         {/* The same receipt that prints, shown at its real 80 mm width. */}
-        <iframe title={`Bill ${viewing.id}`} srcDoc={receiptHtml(viewing, config.branding, config.settings)} className="h-[60vh] w-full flex-1 border-0 bg-white" style={{ minHeight: 360 }} />
-        <div className="flex gap-2 border-t border-petal p-3"><button onClick={() => void printBill(viewing, config.branding, config.settings)} className="action flex-1 justify-center"><Printer size={14} /> Print</button>{canVoid && viewing.status === "PAID" && <button onClick={() => { const b = viewing; setViewing(null); void cancel(b); }} className="h-11 rounded-xl border border-petal px-4 text-xs font-bold text-krust hover:border-krust">Cancel bill</button>}</div>
+        <iframe title={`Bill ${viewing.id}`} srcDoc={receiptHtml(viewing, config.branding, config.settings, { paperWidth: config.printer?.paperWidth })} className="h-[60vh] w-full flex-1 border-0 bg-white" style={{ minHeight: 360 }} />
+        <div className="flex gap-2 border-t border-petal p-3"><button onClick={() => void printBill(viewing, config.branding, config.settings, { paperWidth: config.printer?.paperWidth })} className="action flex-1 justify-center"><Printer size={14} /> Print</button>{canVoid && viewing.status === "PAID" && <button onClick={() => { const b = viewing; setViewing(null); void cancel(b); }} className="h-11 rounded-xl border border-petal px-4 text-xs font-bold text-krust hover:border-krust">Cancel bill</button>}</div>
       </div>
     </div>}
     {bills && !list.length && <p className="rounded-2xl border border-dashed border-petal py-10 text-center text-sm text-cocoa">No store bills in this period.</p>}

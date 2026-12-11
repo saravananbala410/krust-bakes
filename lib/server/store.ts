@@ -9,6 +9,7 @@ import {
 } from "@/lib/store-core";
 import type { Product } from "@/lib/types";
 import { isFestiveThemeId, themeOf } from "../festive-themes";
+import { applyCatalogUpdate, CATALOG_UPDATE_ID } from "./catalog-update";
 
 export class HttpError extends Error {
   constructor(public status: number, message: string) { super(message); }
@@ -68,13 +69,37 @@ export async function getConfig(): Promise<PublicConfig> {
     await saveConfig(seed);
     return { ...seed, payments: paymentsFlag() };
   }
-  const stored = JSON.parse(row.value) as Partial<PublicConfig>;
+  let stored = JSON.parse(row.value) as Partial<PublicConfig>;
+  stored = await runCatalogUpdateOnce(stored, row.value);
   // One-time content update: the original GST invoice FAQ becomes the artificial colours FAQ (left alone once edited).
   const faq4 = stored.faqs?.find((f) => f.id === "f-4" && f.question === "Can I get a GST invoice?");
   const newFaq4 = seed.faqs.find((f) => f.id === "f-4");
   if (faq4 && newFaq4) Object.assign(faq4, { question: newFaq4.question, answer: newFaq4.answer });
   // Merge so fields added in later releases get their defaults.
-  return { ...seed, ...stored, payments: paymentsFlag(), settings: { ...seed.settings, ...stored.settings }, branding: { ...seed.branding, ...stored.branding }, socialLinks: { ...seed.socialLinks, ...stored.socialLinks }, story: { ...seed.story, ...stored.story }, festive: { ...seed.festive, ...stored.festive } };
+  return { ...seed, ...stored, payments: paymentsFlag(), settings: { ...seed.settings, ...stored.settings }, branding: { ...seed.branding, ...stored.branding }, socialLinks: { ...seed.socialLinks, ...stored.socialLinks }, story: { ...seed.story, ...stored.story }, festive: { ...seed.festive, ...stored.festive }, printer: { ...seed.printer, ...stored.printer } };
+}
+
+let catalogUpdateDone = false;
+/**
+ * Applies the client's December 2026 product list once (see catalog-update.ts). Before changing
+ * anything it keeps a copy of the whole stored config under a backup key, so nothing can be lost.
+ */
+async function runCatalogUpdateOnce(stored: Partial<PublicConfig>, rawConfig: string): Promise<Partial<PublicConfig>> {
+  if (catalogUpdateDone || !stored.products || !stored.categories) return stored;
+  const flagKey = `migration:${CATALOG_UPDATE_ID}`;
+  if (await database().prepare("SELECT 1 AS done FROM kv WHERE key = ?").bind(flagKey).first()) { catalogUpdateDone = true; return stored; }
+  const seed = seedConfig();
+  const { products, categories, summary } = applyCatalogUpdate({ products: stored.products, categories: stored.categories, settings: { ...seed.settings, ...stored.settings } });
+  const next = { ...stored, products, categories };
+  const at = now();
+  await database().batch([
+    database().prepare("INSERT OR IGNORE INTO kv (key, value, updated_at) VALUES (?, ?, ?)").bind(`backup:config-before-${CATALOG_UPDATE_ID}`, rawConfig, at),
+    database().prepare("INSERT INTO kv (key, value, updated_at) VALUES ('config', ?, ?) ON CONFLICT(key) DO UPDATE SET value = excluded.value, updated_at = excluded.updated_at").bind(JSON.stringify(next), at),
+    database().prepare("INSERT OR IGNORE INTO kv (key, value, updated_at) VALUES (?, ?, ?)").bind(flagKey, summary, at),
+  ]);
+  catalogUpdateDone = true;
+  await logAudit("System", "Product list updated", "Krust-Product-List.xlsx", summary);
+  return next;
 }
 
 async function saveConfig({ payments: _computed, ...config }: PublicConfig) {
@@ -298,7 +323,7 @@ function cleanProduct(p: Product, config: PublicConfig): Product {
   const name = text(p.name, 120);
   if (!name) throw new HttpError(400, "Product name is required");
   if (!config.categories.some((c) => c.name === p.category)) throw new HttpError(400, "Choose a valid category");
-  const variants = (p.variants ?? []).map((v) => ({ id: text(v.id, 60) || crypto.randomUUID(), name: text(v.name, 60) || "Standard", price: Math.max(0, Math.round(Number(v.price) * 100) / 100) })).filter((v) => Number.isFinite(v.price));
+  const variants = (p.variants ?? []).map((v) => ({ id: text(v.id, 60) || crypto.randomUUID(), name: text(v.name, 60), price: Math.max(0, Math.round(Number(v.price) * 100) / 100) })).filter((v) => Number.isFinite(v.price));
   if (!variants.length) throw new HttpError(400, "Add at least one size and price");
   const gstRate = Number(p.gstRate);
   if (!config.settings.gstRates.includes(gstRate)) throw new HttpError(400, "Choose a configured GST rate");
@@ -493,6 +518,13 @@ export async function runAction(admin: AdminRecord, action: AdminAction) {
       if (p.placeOfSupply !== undefined) settings.placeOfSupply = text(p.placeOfSupply, 60);
       next = { ...config, settings };
       entry = ["Settings updated", "Store & GST", Object.keys(p).join(", ")];
+      break;
+    }
+    case "printer.update": {
+      const p = action.printer ?? {};
+      const printer = { name: text(p.name, 60) || "Counter printer", model: text(p.model, 60), paperWidth: Number(p.paperWidth) === 58 ? 58 as const : 80 as const };
+      next = { ...config, printer };
+      entry = ["Receipt printer updated", printer.name, `${printer.model || "Model not set"} · ${printer.paperWidth} mm paper`];
       break;
     }
     case "locations.update": {

@@ -33,7 +33,22 @@ export async function priceBill(input: NewBillInput) {
   if (!rawLines.length) throw new HttpError(400, "Add at least one item to the bill");
   if (rawLines.length > 100) throw new HttpError(400, "A bill can have at most 100 lines");
   const merged = new Map<string, BillLine>();
+  let customCount = 0;
   for (const raw of rawLines) {
+    if (raw?.custom) {
+      // Last-minute item typed in at the counter (new or seasonal product): name, price and GST from the cashier.
+      const name = text(raw.custom.name, 60);
+      const price = round2(Number(raw.custom.price));
+      const gstRate = Number(raw.custom.gstRate);
+      const quantity = Math.floor(Number(raw.quantity));
+      if (name.length < 2) throw new HttpError(400, "Give the custom item a name");
+      if (!Number.isFinite(price) || price <= 0 || price > 100000) throw new HttpError(400, `Check the price for ${name}`);
+      if (!config.settings.gstRates.includes(gstRate)) throw new HttpError(400, `Choose a GST rate for ${name}`);
+      if (!Number.isFinite(quantity) || quantity < 1 || quantity > 999) throw new HttpError(400, `Check the quantity for ${name}`);
+      customCount++;
+      merged.set(`custom-${customCount}`, { productId: "custom", variantId: `custom-${customCount}`, name, variantName: "", hsn: "1905", quantity, unitPrice: price, gstRate, amount: round2(price * quantity), custom: true });
+      continue;
+    }
     const product = catalog.find((p) => p.id === raw?.productId);
     const variant = product?.variants.find((v) => v.id === raw?.variantId);
     if (!product || !variant) throw new HttpError(400, "An item on the bill is no longer available. Please remove it and add it again.");
@@ -73,6 +88,8 @@ export async function createBill(admin: AdminUser, input: NewBillInput): Promise
   if (!BILL_PAYMENTS.includes(input.paymentMethod)) throw new HttpError(400, "Choose how the customer paid: cash, UPI or card");
   const phone = String(input.customerPhone ?? "").replace(/[^\d+]/g, "").slice(0, 15);
   const priced = await priceBill(input);
+  const cashReceived = input.paymentMethod === "CASH" && Number(input.cashReceived) > 0 ? round2(Number(input.cashReceived)) : undefined;
+  if (cashReceived !== undefined && (cashReceived < priced.payable || cashReceived > 1_000_000)) throw new HttpError(400, `Cash received is less than the bill total of ₹${priced.payable}`);
   await ensureTable();
   // Bill numbers run 1, 2, 3…; if two counters save at the same moment, the second one retries with the next number.
   for (let attempt = 0; attempt < 5; attempt++) {
@@ -82,10 +99,11 @@ export async function createBill(admin: AdminUser, input: NewBillInput): Promise
       id: `SB-${String(seq).padStart(5, "0")}`, seq, createdAt: new Date().toISOString(), cashier: admin.name, cashierId: admin.id,
       customerName: text(input.customerName, 60) || undefined, customerPhone: phone || undefined,
       ...priced, paymentMethod: input.paymentMethod, status: "PAID",
+      ...(cashReceived !== undefined ? { cashReceived, change: round2(cashReceived - priced.payable) } : {}),
     };
     try {
       await database().prepare("INSERT INTO store_bills (id, seq, data, created_at, status) VALUES (?, ?, ?, ?, ?)").bind(bill.id, seq, JSON.stringify(bill), bill.createdAt, bill.status).run();
-      await logAudit(admin.name, "Store bill created", bill.id, `₹${bill.payable} · ${bill.paymentMethod} · ${bill.items} item${bill.items === 1 ? "" : "s"}`, admin.role);
+      await logAudit(admin.name, "Store bill created", bill.id, `₹${bill.payable} · ${bill.paymentMethod} · ${bill.items} item${bill.items === 1 ? "" : "s"}${bill.lines.some((l) => l.custom) ? ` · custom: ${bill.lines.filter((l) => l.custom).map((l) => l.name).join(", ")}` : ""}`, admin.role);
       return bill;
     } catch (error) {
       if (!/UNIQUE/i.test(String((error as Error).message))) throw error;

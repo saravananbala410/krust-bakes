@@ -1,12 +1,12 @@
 "use client";
 
 import Link from "next/link";
-import { Gift, MapPin, Printer, ReceiptText, Sparkles, Activity, Copy, ArrowDown, ArrowLeft, ArrowUp, BadgeIndianRupee, Bell, Check, ChevronRight, CircleDollarSign, ClipboardList, Download, Eye, EyeOff, FileClock, FileText, ImageIcon, KeyRound, LayoutDashboard, LockKeyhole, LogOut, Menu, Package, Pencil, Plus, Receipt, RefreshCw, RotateCcw, Search, Settings, Share2, ShieldCheck, ShoppingBag, Star, Tags, Trash2, Upload, UserPlus, Users, X } from "lucide-react";
+import { Gift, MapPin, Printer, Store, ReceiptText, Sparkles, Activity, Copy, ArrowDown, ArrowLeft, ArrowUp, BadgeIndianRupee, Bell, Check, ChevronRight, CircleDollarSign, ClipboardList, Download, Eye, EyeOff, FileClock, FileText, ImageIcon, KeyRound, LayoutDashboard, LockKeyhole, LogOut, Menu, Package, Pencil, Plus, Receipt, RefreshCw, RotateCcw, Search, Settings, Share2, ShieldCheck, ShoppingBag, Star, Tags, Trash2, Upload, UserPlus, Users, X } from "lucide-react";
 import { FormEvent, useEffect, useMemo, useRef, useState } from "react";
 import { toast } from "sonner";
 import { useAppStore } from "@/lib/app-store";
 import { calculateInclusiveGst, formatInr } from "@/lib/gst";
-import { ORDER_STATUSES, PAYMENT_STATUSES, ROLE_LABELS, ROLE_TABS, type AdminRole, type AdminTab, type AdminUser, type AuditEntry, galleryOf, MAX_PHOTOS, type CarouselSlide, type Faq, type Festive, type Hamper, type StoreLocation, MAX_LOCATIONS, type PrinterSettings, type StoreOrder, type TeamMember, type Testimonial } from "@/lib/store-core";
+import { ORDER_STATUSES, PAYMENT_STATUSES, ROLE_LABELS, ROLE_TABS, type AdminRole, type AdminTab, type AdminUser, type AuditEntry, galleryOf, MAX_PHOTOS, type CarouselSlide, type Faq, type Festive, type Hamper, type StoreLocation, MAX_LOCATIONS, type PrinterSettings, type Shop, MAX_SHOPS, defaultShop, type StoreOrder, type TeamMember, type Testimonial } from "@/lib/store-core";
 import type { Product, Variant } from "@/lib/types";
 import { downloadXlsx } from "@/lib/xlsx";
 import { socialIcons, socialLabels } from "./social-icons";
@@ -16,7 +16,7 @@ import { PrinterNotConnectedError, printReceipt } from "@/lib/usb-printer";
 import { FESTIVE_THEME_IDS, FESTIVE_THEMES, type FestiveThemeId, themeOf, themeStyle } from "@/lib/festive-themes";
 
 type Tab = AdminTab;
-const nav: Array<[Tab, typeof LayoutDashboard]> = [["Overview", LayoutDashboard], ["Visitors", Eye], ["Orders", ClipboardList], ["Store bills", ReceiptText], ["Recycle bin", Trash2], ["Products", Package], ["Categories", Tags], ["Hampers", Gift], ["GST", Receipt], ["Customers & payments", Users], ["Content studio", ImageIcon], ["Social links", Share2], ["Locations", MapPin], ["Printer", Printer], ["Settings", Settings], ["Admin users", ShieldCheck], ["History", FileClock]];
+const nav: Array<[Tab, typeof LayoutDashboard]> = [["Overview", LayoutDashboard], ["Visitors", Eye], ["Orders", ClipboardList], ["Store bills", ReceiptText], ["Recycle bin", Trash2], ["Products", Package], ["Categories", Tags], ["Hampers", Gift], ["GST", Receipt], ["Customers & payments", Users], ["Content studio", ImageIcon], ["Social links", Share2], ["Locations", MapPin], ["Shops", Store], ["Printer", Printer], ["Settings", Settings], ["Admin users", ShieldCheck], ["History", FileClock]];
 const POLL_MS = 15000;
 
 export function AdminDashboard() {
@@ -82,6 +82,7 @@ export function AdminDashboard() {
         {tab === "Content studio" && <ContentStudio />}
         {tab === "Social links" && <SocialLinksPanel />}
         {tab === "Locations" && <LocationsPanel />}
+        {tab === "Shops" && <ShopsPanel />}
         {tab === "Printer" && <PrinterPanel />}
         {tab === "Store bills" && <div className="space-y-6"><Header title="Store bills" copy="Bills made at the shop counter, kept apart from online orders. Reprint any bill; dev and super admins can cancel one with a reason." action={<a href="/billing" target="_blank" rel="noreferrer" className="action"><ReceiptText size={15} /> Open billing counter</a>} /><StoreBillsPanel /></div>}
         {tab === "Settings" && <StoreSettingsPanel />}
@@ -722,6 +723,45 @@ function LocationsPanel() {
         <Field label="Store location link" value={storeMapUrl} maxLength={500} onChange={(e) => setStoreMapUrl(e.target.value.trim())} placeholder="https://maps.app.goo.gl/…" />
       </div>
       <button className="action"><Check size={15} /> Save locations</button>
+    </form>
+  </div>;
+}
+
+/**
+ * Dev admin: the shops that bill at a counter. Each has its own name, GST number, address and bill
+ * number series, and its own billing page (/billing/<shop>). Every receipt carries the Krust logo
+ * and the website QR code.
+ */
+function ShopsPanel() {
+  const config = useAppStore((s) => s.config);
+  const run = useDispatch();
+  const [list, setList] = useState<Shop[]>(config.shops?.length ? config.shops : [defaultShop(config)]);
+  const origin = typeof window === "undefined" ? "https://krustbakes.com" : window.location.origin;
+  const update = (i: number, patch: Partial<Shop>) => setList(list.map((s, j) => (j === i ? { ...s, ...patch } : s)));
+  const add = () => setList([...list, { id: `shop-${Math.random().toString(36).slice(2, 7)}`, name: "", legalName: "", gstin: "", fssai: "", address: "", phone: "", billPrefix: `K${String.fromCharCode(65 + list.length)}`, active: true }]);
+  const copy = (url: string) => navigator.clipboard.writeText(url).then(() => toast.success("Billing link copied"), () => toast.error("Could not copy"));
+  return <div className="max-w-3xl">
+    <Header title="Shops" copy={`Up to ${MAX_SHOPS} shops, each with its own billing page, GST number and bill numbers. Receipts from every shop carry the Krust logo at the top and the website QR code at the bottom.`} />
+    <form onSubmit={(e) => { e.preventDefault(); void run({ type: "shops.update", shops: list }, "Shops saved"); }} className="mt-6 space-y-4">
+      {list.map((s, i) => <div key={s.id} className={`rounded-2xl border-2 bg-white p-4 ${s.active ? "border-petal" : "border-dashed border-petal opacity-70"}`}>
+        <div className="mb-3 flex flex-wrap items-center justify-between gap-2">
+          <p className="flex items-center gap-2 text-sm font-extrabold"><span className="grid h-7 w-7 place-items-center rounded-full bg-blush text-krust"><Store size={14} /></span>Shop {i + 1}{i === 0 && <span className="badge bg-cream text-cocoa">keeps earlier bills</span>}</p>
+          <div className="flex items-center gap-2"><Toggle label={s.active ? "Billing on" : "Billing off"} checked={s.active} onChange={(v) => update(i, { active: v })} />{i > 0 && <button type="button" onClick={() => window.confirm(`Remove ${s.name || "this shop"}? Its bills stay saved.`) && setList(list.filter((_, j) => j !== i))} aria-label={`Remove shop ${i + 1}`} className="grid h-8 w-8 place-items-center rounded-lg bg-ink text-white"><Trash2 size={13} /></button>}</div>
+        </div>
+        <div className="grid gap-3 sm:grid-cols-2">
+          <Field label="Shop name (printed on bills)" value={s.name} maxLength={60} onChange={(e) => update(i, { name: e.target.value })} placeholder="Krust Artisan Bakes – Guindy" required />
+          <Field label="GST number (GSTIN)" value={s.gstin} maxLength={15} onChange={(e) => update(i, { gstin: e.target.value.toUpperCase().replace(/[^A-Z0-9]/g, "") })} placeholder="33ABCDE1234F1Z5" />
+          <Field label="Legal / registered name" value={s.legalName} maxLength={120} onChange={(e) => update(i, { legalName: e.target.value })} placeholder="As on the GST certificate" />
+          <Field label="FSSAI number" value={s.fssai} maxLength={20} onChange={(e) => update(i, { fssai: e.target.value })} placeholder="14-digit licence number" />
+          <label className="sm:col-span-2"><span className="label">Address (printed on bills)</span><textarea value={s.address} maxLength={240} rows={2} onChange={(e) => update(i, { address: e.target.value })} className="input h-auto py-2" placeholder="Street, area, city, pincode" /></label>
+          <Field label="Phone" value={s.phone} maxLength={20} onChange={(e) => update(i, { phone: e.target.value })} placeholder="98404 77330" />
+          <Field label="Bill number prefix" value={s.billPrefix} maxLength={6} onChange={(e) => update(i, { billPrefix: e.target.value.toUpperCase().replace(/[^A-Z0-9]/g, "") })} placeholder="KA" required />
+        </div>
+        <div className="mt-3 flex flex-wrap items-center gap-2 rounded-xl bg-cream px-3 py-2 text-xs"><span className="font-bold">Billing page:</span><code className="min-w-0 flex-1 truncate">{origin}/billing/{s.id}</code><button type="button" onClick={() => copy(`${origin}/billing/${s.id}`)} className="flex items-center gap-1 font-bold text-krust"><Copy size={12} /> Copy</button></div>
+        <p className="mt-2 text-[11px] text-cocoa">Bills from this shop are numbered <b>{s.billPrefix || "?"}-00001</b>, <b>{s.billPrefix || "?"}-00002</b>… (save to apply). Each shop keeps its own series, as required for its GST invoices.</p>
+      </div>)}
+      {list.length < MAX_SHOPS && <button type="button" onClick={add} className="action secondary"><Plus size={15} /> Add shop ({list.length}/{MAX_SHOPS})</button>}
+      <div><button className="action"><Check size={15} /> Save shops</button></div>
     </form>
   </div>;
 }

@@ -8,7 +8,7 @@ import { useAppStore } from "@/lib/app-store";
 import { receiptHtml, testBill } from "@/lib/bill-print";
 import { connectUsbPrinter, disconnectUsbPrinter, PrinterNotConnectedError, printInBrowser, printReceipt, useUsbPrinter } from "@/lib/usb-printer";
 import { formatInr } from "@/lib/gst";
-import { BILLING_ROLES, galleryOf, sellableCatalog, type BillPayment, type StoreBill } from "@/lib/store-core";
+import { BILLING_ROLES, billingShops, galleryOf, sellableCatalog, shopOfBill, type BillPayment, type BillShop, type Shop, type StoreBill } from "@/lib/store-core";
 import type { Product } from "@/lib/types";
 
 /*
@@ -34,14 +34,36 @@ function totals(lines: Line[], discountType: "none" | "amount" | "percent", disc
   return { subtotal, discount, total, gst, payable, roundOff: round2(payable - total), items: lines.reduce((n, l) => n + l.quantity, 0) };
 }
 
-export function BillingCounter() {
+/** `shopId` comes from /billing/<shop>; without it, a shop picker shows when there is more than one shop. */
+export function BillingCounter({ shopId }: { shopId?: string } = {}) {
   const { me, loaded, refresh, logout } = useAppStore();
   useEffect(() => { void refresh(); }, [refresh]);
   if (!loaded) return <main className="grid min-h-screen place-items-center bg-cream"><div className="h-12 w-12 animate-spin rounded-full border-4 border-petal border-t-krust" /></main>;
   if (!me) return <BillingLogin />;
   if (!BILLING_ROLES.includes(me.role)) return <main className="grid min-h-screen place-items-center bg-cream p-6"><div className="max-w-sm rounded-3xl border-2 border-krust bg-white p-8 text-center"><ReceiptText className="mx-auto text-krust" /><p className="mt-3 font-display text-2xl">No billing access</p><p className="mt-2 text-sm text-cocoa">Your account ({me.name}) can&apos;t use the billing counter. Ask the dev admin for a Billing staff account.</p><button onClick={() => void logout()} className="action mx-auto mt-5">Sign out</button></div></main>;
-  return <CounterScreen key={me.id} />;
+  return <ShopRoute shopId={shopId} meId={me.id} />;
 }
+
+function ShopRoute({ shopId, meId }: { shopId?: string; meId: string }) {
+  const config = useAppStore((s) => s.config);
+  const shops = billingShops(config);
+  const shop = shopId ? shops.find((s) => s.id === shopId) : shops.length === 1 ? shops[0] : undefined;
+  if (shop) return <CounterScreen key={`${meId}-${shop.id}`} shop={shop} multiShop={shops.length > 1} />;
+  return <main className="min-h-screen bg-cream p-5">
+    <div className="mx-auto max-w-3xl pt-10">
+      <img src={config.branding.logoUrl} alt="" className="h-14 w-14 rounded-2xl object-contain" />
+      <h1 className="mt-4 text-3xl">Choose your shop</h1>
+      <p className="mt-1 text-sm text-cocoa">{shopId ? "That shop isn't available. " : ""}Pick the shop this counter bills for. Bookmark its page (or add it to the home screen) so the counter opens straight to it.</p>
+      <div className="mt-6 grid gap-3 sm:grid-cols-2">{shops.map((s) => <Link key={s.id} href={`/billing/${s.id}`} className="lift block rounded-3xl border-2 border-petal bg-white p-5 hover:border-krust">
+        <p className="font-display text-2xl">{s.name}</p>
+        {s.address && <p className="mt-1 text-xs text-cocoa">{s.address}</p>}
+        <p className="mt-3 flex flex-wrap gap-2 text-[11px] font-bold"><span className="badge bg-blush text-krust">Bills {s.billPrefix}-00001…</span>{s.gstin && <span className="badge bg-cream text-cocoa">GSTIN {s.gstin}</span>}</p>
+      </Link>)}</div>
+    </div>
+  </main>;
+}
+
+const billShop = (s: Shop): BillShop => ({ id: s.id, name: s.name, legalName: s.legalName, gstin: s.gstin, fssai: s.fssai, address: s.address, phone: s.phone });
 
 function BillingLogin() {
   const login = useAppStore((s) => s.login);
@@ -69,14 +91,15 @@ function BillingLogin() {
 }
 
 type Held = { id: string; at: string; lines: Line[]; discountType: "amount" | "percent"; discountValue: string; payment: BillPayment; customerName: string; customerPhone: string };
-const HELD_KEY = "krust-held-bills";
-const readHeld = (): Held[] => { try { return JSON.parse(localStorage.getItem(HELD_KEY) ?? "[]") as Held[]; } catch { return []; } };
-const writeHeld = (list: Held[]) => { try { localStorage.setItem(HELD_KEY, JSON.stringify(list)); } catch { /* storage blocked */ } };
+/** Held bills are kept per shop on this device. */
+const heldKey = (shopId: string) => `krust-held-bills-${shopId}`;
+const readHeld = (shopId: string): Held[] => { try { return JSON.parse(localStorage.getItem(heldKey(shopId)) ?? "[]") as Held[]; } catch { return []; } };
+const writeHeld = (shopId: string, list: Held[]) => { try { localStorage.setItem(heldKey(shopId), JSON.stringify(list)); } catch { /* storage blocked */ } };
 const QUICK_PERCENT = [5, 10, 15, 20, 25];
 /** Short unique id for held bills and custom lines. */
 const newId = (prefix: string) => `${prefix}${Date.now().toString(36).toUpperCase()}${Math.random().toString(36).slice(2, 5)}`;
 
-function CounterScreen() {
+function CounterScreen({ shop, multiShop }: { shop: Shop; multiShop: boolean }) {
   const { config, me, logout } = useAppStore();
   const print = useReceiptPrinter();
   const products = useMemo(() => sellableCatalog(config).filter((p) => p.active !== false), [config]);
@@ -97,7 +120,7 @@ function CounterScreen() {
   const [historyOpen, setHistoryOpen] = useState(false);
   const [customOpen, setCustomOpen] = useState(false);
   const [heldOpen, setHeldOpen] = useState(false);
-  const [held, setHeld] = useState<Held[]>(() => (typeof window === "undefined" ? [] : readHeld()));
+  const [held, setHeld] = useState<Held[]>(() => (typeof window === "undefined" ? [] : readHeld(shop.id)));
   const [today, setToday] = useState<{ bills: number; sales: number } | null>(null);
   const [todayKey, setTodayKey] = useState(0);
   const searchRef = useRef<HTMLInputElement>(null);
@@ -111,11 +134,11 @@ function CounterScreen() {
   useEffect(() => {
     let alive = true;
     const day = istToday();
-    fetch(`/api/bills?from=${day}&to=${day}`, { cache: "no-store", credentials: "same-origin" })
+    fetch(`/api/bills?from=${day}&to=${day}&shop=${encodeURIComponent(shop.id)}`, { cache: "no-store", credentials: "same-origin" })
       .then((r) => r.json()).then((b: { bills?: StoreBill[] }) => { if (!alive || !b.bills) return; const paid = b.bills.filter((x) => x.status === "PAID"); setToday({ bills: paid.length, sales: paid.reduce((n, x) => n + x.payable, 0) }); })
       .catch(() => undefined);
     return () => { alive = false; };
-  }, [todayKey]);
+  }, [todayKey, shop.id]);
 
   const shown = useMemo(() => {
     const words = query.toLowerCase().split(/\s+/).filter(Boolean);
@@ -134,7 +157,7 @@ function CounterScreen() {
   function hold() {
     if (!lines.length) return;
     const next = [{ id: newId("H"), at: new Date().toISOString(), lines, discountType, discountValue, payment, customerName, customerPhone }, ...held].slice(0, 20);
-    setHeld(next); writeHeld(next); reset();
+    setHeld(next); writeHeld(shop.id, next); reset();
     toast.success("Bill put on hold. Resume it from Held bills.");
     searchRef.current?.focus();
   }
@@ -143,9 +166,9 @@ function CounterScreen() {
     const rest = held.filter((x) => x.id !== h.id);
     const next = lines.length ? [{ id: newId("H"), at: new Date().toISOString(), lines, discountType, discountValue, payment, customerName, customerPhone }, ...rest] : rest;
     setLines(h.lines); setDiscountType(h.discountType); setDiscountValue(h.discountValue); setPayment(h.payment); setCustomerName(h.customerName); setCustomerPhone(h.customerPhone); setCustomerOpen(!!(h.customerName || h.customerPhone)); setCashReceived("");
-    setHeld(next); writeHeld(next); setHeldOpen(false);
+    setHeld(next); writeHeld(shop.id, next); setHeldOpen(false);
   }
-  function dropHeld(id: string) { const next = held.filter((x) => x.id !== id); setHeld(next); writeHeld(next); }
+  function dropHeld(id: string) { const next = held.filter((x) => x.id !== id); setHeld(next); writeHeld(shop.id, next); }
 
   async function save() {
     if (!lines.length || saving) return;
@@ -154,7 +177,7 @@ function CounterScreen() {
     try {
       const body = {
         lines: lines.map((l) => (l.custom ? { productId: "custom", variantId: l.key, quantity: l.quantity, custom: l.custom } : { productId: l.productId, variantId: l.variantId, quantity: l.quantity })),
-        discountType: discountValue ? discountType : "none", discountValue: discountNumber, paymentMethod: payment, customerName, customerPhone,
+        discountType: discountValue ? discountType : "none", discountValue: discountNumber, paymentMethod: payment, customerName, customerPhone, shopId: shop.id,
         cashReceived: payment === "CASH" && cash > 0 ? cash : undefined,
       };
       const r = await fetch("/api/bills", { method: "POST", credentials: "same-origin", headers: { "Content-Type": "application/json" }, body: JSON.stringify(body) });
@@ -195,8 +218,8 @@ function CounterScreen() {
     <header className="sticky top-0 z-30 border-b border-petal bg-white/95 backdrop-blur">
       <div className="mx-auto flex h-16 max-w-[1600px] items-center gap-2 px-3 sm:gap-3 sm:px-5">
         <img src={config.branding.logoUrl} alt="" className="h-10 w-10 shrink-0 rounded-xl object-contain" />
-        <div className="min-w-0 flex-1"><p className="truncate font-display text-lg leading-tight sm:text-xl">Billing counter</p><p className="truncate text-[11px] font-semibold text-cocoa">{config.branding.storeName}{today && <> · Today: <b className="text-ink">{today.bills} bill{today.bills === 1 ? "" : "s"} · {formatInr(today.sales)}</b></>}</p></div>
-        <PrinterChip />
+        <div className="min-w-0 flex-1"><p className="truncate font-display text-lg leading-tight sm:text-xl">{shop.name}</p><p className="truncate text-[11px] font-semibold text-cocoa">Billing counter{multiShop && <> · <Link href="/billing" className="underline hover:text-krust">Switch shop</Link></>}{today && <> · Today: <b className="text-ink">{today.bills} bill{today.bills === 1 ? "" : "s"} · {formatInr(today.sales)}</b></>}</p></div>
+        <PrinterChip shop={billShop(shop)} />
         <button onClick={() => setHeldOpen(true)} className="relative flex h-10 items-center gap-1.5 rounded-full border border-petal bg-white px-3 text-xs font-bold hover:border-krust hover:text-krust"><PauseCircle size={15} /><span className="hidden sm:inline">Held</span>{held.length > 0 && <span className="grid h-5 min-w-5 place-items-center rounded-full bg-krust px-1 text-[10px] text-white">{held.length}</span>}</button>
         <button onClick={() => setHistoryOpen(true)} className="flex h-10 items-center gap-1.5 rounded-full border border-petal bg-white px-3 text-xs font-bold hover:border-krust hover:text-krust"><FileText size={15} /><span className="hidden sm:inline">Today&apos;s bills</span></button>
         {canAdmin && <Link href="/admin" className="hidden h-10 items-center gap-1.5 rounded-full border border-petal bg-white px-3 text-xs font-bold hover:border-krust hover:text-krust md:flex"><ArrowLeft size={14} /> Admin</Link>}
@@ -311,7 +334,7 @@ function CounterScreen() {
       <p className="text-[11px] text-cocoa">Held bills are kept on this computer only, until they are resumed or deleted.</p>
     </Drawer>}
 
-    {historyOpen && <Drawer title="Store bills" onClose={() => setHistoryOpen(false)}><StoreBillsPanel compact /></Drawer>}
+    {historyOpen && <Drawer title={`${shop.name} · bills`} onClose={() => setHistoryOpen(false)}><StoreBillsPanel compact shopId={shop.id} /></Drawer>}
   </main>;
 }
 
@@ -322,7 +345,7 @@ function CounterScreen() {
 function useReceiptPrinter() {
   const config = useAppStore((s) => s.config);
   return useCallback(async (bill: StoreBill, test = false) => {
-    const opts = { paperWidth: config.printer?.paperWidth, connection: config.printer?.connection, test };
+    const opts = { paperWidth: config.printer?.paperWidth, connection: config.printer?.connection, test, shop: shopOfBill(bill, config) };
     try {
       const via = await printReceipt(bill, config.branding, config.settings, opts);
       if (test) toast.success(via === "rawbt" ? "Test receipt sent to RawBT" : via === "usb" ? "Test receipt sent to the printer" : "Test receipt opened in the print window");
@@ -336,11 +359,11 @@ function useReceiptPrinter() {
 }
 
 /** Header chip: connect the USB receipt printer (Android tablet / Chrome), see its status, test it. */
-function PrinterChip() {
+function PrinterChip({ shop }: { shop: BillShop }) {
   const { config } = useAppStore();
   const usb = useUsbPrinter();
   const print = useReceiptPrinter();
-  const test = () => void print(testBill(), true);
+  const test = () => void print(testBill(shop), true);
   const connection = config.printer?.connection ?? "usb";
   if (connection === "rawbt") return <button onClick={test} title="Bluetooth printing through the RawBT app · tap for a test receipt" className="flex h-10 items-center gap-1.5 rounded-full border border-[#2f7a4a]/30 bg-mint px-3 text-xs font-bold text-[#2f7a4a]"><Bluetooth size={15} /><span className="hidden sm:inline">Bluetooth · Test print</span></button>;
   if (connection === "browser" || !usb.supported) return <button onClick={test} title="Test print" className="hidden h-10 items-center gap-1.5 rounded-full border border-petal bg-white px-3 text-xs font-bold hover:border-krust hover:text-krust sm:flex"><Printer size={15} /><span className="hidden xl:inline">Test print</span></button>;
@@ -394,12 +417,14 @@ function CustomItemDialog({ gstRates, initialName, onAdd, onClose }: { gstRates:
 }
 
 /** List of store bills with totals, reprint and (for dev/super admins) cancel. Used at the counter and in admin. */
-export function StoreBillsPanel({ compact = false }: { compact?: boolean }) {
+export function StoreBillsPanel({ compact = false, shopId }: { compact?: boolean; shopId?: string }) {
   const { config, me } = useAppStore();
   const print = useReceiptPrinter();
   const today = istToday();
   const presets: Array<[string, string, string]> = [["Today", today, today], ["Yesterday", shiftDay(today, -1), shiftDay(today, -1)], ["Last 7 days", shiftDay(today, -6), today], ["This month", `${today.slice(0, 8)}01`, today]];
   const [[from, to], setRange] = useState<[string, string]>([today, today]);
+  const shopList = config.shops?.length ? config.shops : [];
+  const [shopFilter, setShopFilter] = useState(shopId ?? "");
   const [bills, setBills] = useState<StoreBill[] | null>(null);
   const [error, setError] = useState("");
   const [query, setQuery] = useState("");
@@ -409,11 +434,11 @@ export function StoreBillsPanel({ compact = false }: { compact?: boolean }) {
   const load = () => setReloadKey((k) => k + 1);
   useEffect(() => {
     let alive = true;
-    fetch(`/api/bills?from=${from}&to=${to}`, { cache: "no-store", credentials: "same-origin" })
+    fetch(`/api/bills?from=${from}&to=${to}${shopFilter ? `&shop=${encodeURIComponent(shopFilter)}` : ""}`, { cache: "no-store", credentials: "same-origin" })
       .then(async (r) => { const body = await r.json(); if (!r.ok) throw new Error(body.error ?? "Could not load bills"); if (alive) { setBills(body.bills); setError(""); } })
       .catch((e: Error) => alive && setError(e.message));
     return () => { alive = false; };
-  }, [from, to, reloadKey]);
+  }, [from, to, reloadKey, shopFilter]);
   async function cancel(b: StoreBill) {
     const reason = window.prompt(`Cancel bill ${b.id} (${formatInr(b.payable)})? Type a reason:`);
     if (reason === null) return;
@@ -427,6 +452,7 @@ export function StoreBillsPanel({ compact = false }: { compact?: boolean }) {
   const paid = (bills ?? []).filter((b) => b.status === "PAID");
   const sum = (m?: BillPayment) => paid.filter((b) => !m || b.paymentMethod === m).reduce((n, b) => n + b.payable, 0);
   return <div className="space-y-4">
+    {!shopId && shopList.length > 1 && <div className="flex flex-wrap gap-2">{[["", "All shops"], ...shopList.map((s) => [s.id, s.name])].map(([id, name]) => <button key={id} onClick={() => setShopFilter(id)} className={`rounded-full border px-3.5 py-1.5 text-[11px] font-bold transition ${shopFilter === id ? "border-ink bg-ink text-white" : "border-petal bg-white text-cocoa hover:border-ink"}`}>{name}</button>)}</div>}
     <div className="flex flex-wrap gap-2">{presets.map(([label, f, tt]) => <button key={label} onClick={() => setRange([f, tt])} className={`rounded-full border px-3.5 py-1.5 text-[11px] font-bold transition ${from === f && to === tt ? "border-krust bg-krust text-white" : "border-petal bg-white text-cocoa hover:border-krust"}`}>{label}</button>)}</div>
     {!compact && <div className="grid max-w-md grid-cols-2 gap-3"><label><span className="label">From</span><input type="date" value={from} max={to} onChange={(e) => setRange([e.target.value, to])} className="input" /></label><label><span className="label">To</span><input type="date" value={to} min={from} max={today} onChange={(e) => setRange([from, e.target.value])} className="input" /></label></div>}
     <div className={`grid gap-3 ${compact ? "grid-cols-2" : "grid-cols-2 lg:grid-cols-5"}`}>
@@ -436,7 +462,7 @@ export function StoreBillsPanel({ compact = false }: { compact?: boolean }) {
     {error && <p className="rounded-xl bg-blush p-3 text-xs font-bold text-krust-deep">{error}</p>}
     {!bills && !error && <div className="grid h-24 place-items-center"><div className="h-8 w-8 animate-spin rounded-full border-4 border-petal border-t-krust" /></div>}
     <div className="space-y-2">{list.map((b) => <div key={b.id} className={`flex flex-wrap items-center gap-x-3 gap-y-1 rounded-2xl border bg-white px-4 py-3 ${b.status === "VOID" ? "border-dashed border-petal opacity-60" : "border-petal"}`}>
-      <div className="min-w-0 flex-1"><p className="text-sm font-extrabold">{b.id} {b.status === "VOID" && <span className="badge ml-1 bg-[#eee] text-[#666]">Cancelled</span>}</p><p className="truncate text-[11px] text-cocoa">{new Date(b.createdAt).toLocaleString("en-IN", { day: "numeric", month: "short", hour: "2-digit", minute: "2-digit", timeZone: "Asia/Kolkata" })} · {b.items} item{b.items === 1 ? "" : "s"} · {b.paymentMethod} · {b.cashier}{b.customerName ? ` · ${b.customerName}` : ""}{b.voidReason ? ` · ${b.voidReason}` : ""}</p></div>
+      <div className="min-w-0 flex-1"><p className="text-sm font-extrabold">{b.id} {!shopId && shopList.length > 1 && <span className="badge ml-1 bg-cream text-cocoa">{shopOfBill(b, config).name}</span>} {b.status === "VOID" && <span className="badge ml-1 bg-[#eee] text-[#666]">Cancelled</span>}</p><p className="truncate text-[11px] text-cocoa">{new Date(b.createdAt).toLocaleString("en-IN", { day: "numeric", month: "short", hour: "2-digit", minute: "2-digit", timeZone: "Asia/Kolkata" })} · {b.items} item{b.items === 1 ? "" : "s"} · {b.paymentMethod} · {b.cashier}{b.customerName ? ` · ${b.customerName}` : ""}{b.voidReason ? ` · ${b.voidReason}` : ""}</p></div>
       <p className="font-display text-lg">{formatInr(b.payable)}</p>
       <button onClick={() => setViewing(b)} className="flex h-8 items-center gap-1 rounded-lg border border-petal bg-white px-2.5 text-[11px] font-bold hover:border-krust hover:text-krust"><Eye size={12} /> View</button>
       <button onClick={() => void print(b)} className="flex h-8 items-center gap-1 rounded-lg bg-ink px-2.5 text-[11px] font-bold text-white"><Printer size={12} /> Print</button>
@@ -447,7 +473,7 @@ export function StoreBillsPanel({ compact = false }: { compact?: boolean }) {
       <div className="relative flex max-h-[92vh] w-full max-w-[380px] flex-col overflow-hidden rounded-3xl bg-white shadow-2xl">
         <div className="flex items-center justify-between border-b border-petal px-4 py-3"><p className="font-display text-xl">Bill {viewing.id}</p><button onClick={() => setViewing(null)} aria-label="Close" className="grid h-9 w-9 place-items-center rounded-full border border-petal"><X size={15} /></button></div>
         {/* The same receipt that prints, shown at its real 80 mm width. */}
-        <iframe title={`Bill ${viewing.id}`} srcDoc={receiptHtml(viewing, config.branding, config.settings, { paperWidth: config.printer?.paperWidth })} className="h-[60vh] w-full flex-1 border-0 bg-white" style={{ minHeight: 360 }} />
+        <iframe title={`Bill ${viewing.id}`} srcDoc={receiptHtml(viewing, config.branding, config.settings, { paperWidth: config.printer?.paperWidth, shop: shopOfBill(viewing, config) })} className="h-[60vh] w-full flex-1 border-0 bg-white" style={{ minHeight: 360 }} />
         <div className="flex gap-2 border-t border-petal p-3"><button onClick={() => void print(viewing)} className="action flex-1 justify-center"><Printer size={14} /> Print</button>{canVoid && viewing.status === "PAID" && <button onClick={() => { const b = viewing; setViewing(null); void cancel(b); }} className="h-11 rounded-xl border border-petal px-4 text-xs font-bold text-krust hover:border-krust">Cancel bill</button>}</div>
       </div>
     </div>}

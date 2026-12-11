@@ -91,7 +91,7 @@ export type Report = {
   payments: Array<{ method: string; orders: number; revenue: number }>;
   orders: ReportOrder[];
   /** In-store counter bills, kept apart from online orders. */
-  store: { bills: number; sales: number; discount: number; cancelled: number; cancelledValue: number; payments: Array<{ method: string; bills: number; sales: number }>; list: Array<{ id: string; day: string; items: number; payable: number; paymentMethod: string; status: string; cashier: string }> };
+  store: { bills: number; sales: number; discount: number; cancelled: number; cancelledValue: number; payments: Array<{ method: string; bills: number; sales: number }>; shops: Array<{ shop: string; bills: number; sales: number }>; list: Array<{ id: string; day: string; shop: string; items: number; payable: number; paymentMethod: string; status: string; cashier: string }> };
 };
 
 const DAY_RE = /^\d{4}-\d{2}-\d{2}$/;
@@ -159,15 +159,19 @@ export async function getReport(from: string, to: string): Promise<Report> {
 
   // Store (counter) bills for the same days.
   const storeBills = await listBills(from, to);
+  const shopName = (b: (typeof storeBills)[number]) => b.shop?.name ?? "Main shop";
+  const storeShops = new Map<string, { shop: string; bills: number; sales: number }>();
   const istDayOf = (iso: string) => new Date(Date.parse(iso) + IST_OFFSET_MINUTES * 60_000).toISOString().slice(0, 10);
   const storePaid = storeBills.filter((b) => b.status === "PAID");
   const storePayments = new Map<string, { method: string; bills: number; sales: number }>();
+  for (const b of storePaid) { const sh = storeShops.get(shopName(b)) ?? { shop: shopName(b), bills: 0, sales: 0 }; sh.bills += 1; sh.sales += b.payable; storeShops.set(sh.shop, sh); }
   for (const b of storePaid) { const p = storePayments.get(b.paymentMethod) ?? { method: b.paymentMethod, bills: 0, sales: 0 }; p.bills += 1; p.sales += b.payable; storePayments.set(b.paymentMethod, p); }
   const store: Report["store"] = {
     bills: storePaid.length, sales: storePaid.reduce((n, b) => n + b.payable, 0), discount: storePaid.reduce((n, b) => n + b.discount, 0),
     cancelled: storeBills.length - storePaid.length, cancelledValue: storeBills.filter((b) => b.status !== "PAID").reduce((n, b) => n + b.payable, 0),
     payments: [...storePayments.values()].sort((a, b) => b.sales - a.sales),
-    list: [...storeBills].reverse().map((b) => ({ id: b.id, day: istDayOf(b.createdAt), items: b.items, payable: b.payable, paymentMethod: b.paymentMethod, status: b.status, cashier: b.cashier })),
+    shops: [...storeShops.values()].sort((a, b) => b.sales - a.sales),
+    list: [...storeBills].reverse().map((b) => ({ id: b.id, day: istDayOf(b.createdAt), shop: shopName(b), items: b.items, payable: b.payable, paymentMethod: b.paymentMethod, status: b.status, cashier: b.cashier })),
   };
 
   const days = [...byDay.values()];

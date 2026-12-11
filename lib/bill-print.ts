@@ -1,6 +1,7 @@
 "use client";
 
-import type { Branding, PrinterSettings, StoreBill, StoreSettings } from "./store-core";
+import type { BillShop, Branding, PrinterSettings, StoreBill, StoreSettings } from "./store-core";
+import { qrDataUrl } from "./receipt-images";
 
 /*
  * Prints a store bill on a thermal receipt printer: 80 mm paper (72 mm printable) or 58 mm (48 mm).
@@ -13,12 +14,18 @@ const money = (n: number) => n.toLocaleString("en-IN", { minimumFractionDigits: 
 const PAYMENT_LABEL: Record<string, string> = { CASH: "Cash", UPI: "UPI", CARD: "Card" };
 
 /** Paper width and whether this is a test print. */
-export type PrintOptions = { paperWidth?: PrinterSettings["paperWidth"]; test?: boolean };
+export type PrintOptions = {
+  paperWidth?: PrinterSettings["paperWidth"]; test?: boolean;
+  /** Shop in the header; defaults to the store's Branding/Settings. */
+  shop?: BillShop;
+  /** Logo at the top (defaults to the store logo) and the website the bottom QR code points to. */
+  logoUrl?: string; siteUrl?: string;
+};
 const paper = (o: PrintOptions) => (o.paperWidth === 58 ? { page: 58, body: 48, margin: 5, font: 10 } : { page: 80, body: 72, margin: 4, font: 11 });
 
 /** A sample bill for the printer test page (not saved anywhere). */
-export function testBill(): StoreBill {
-  return {
+export function testBill(shop?: BillShop): StoreBill {
+  return { shop, shopId: shop?.id,
     id: "TEST", seq: 0, createdAt: new Date().toISOString(), cashier: "", cashierId: "", lines: [
       { productId: "t1", variantId: "t1", name: "Whole Wheat Bread", variantName: "500g", quantity: 1, unitPrice: 79, gstRate: 0, amount: 79 },
       { productId: "t2", variantId: "t2", name: "Anzac Cookies", variantName: "200g", quantity: 2, unitPrice: 130, gstRate: 5, amount: 260 },
@@ -29,6 +36,9 @@ export function testBill(): StoreBill {
 
 export function receiptHtml(bill: StoreBill, branding: Branding, settings: StoreSettings, opts: PrintOptions = {}) {
   const pp = paper(opts);
+  const shop = opts.shop ?? { name: branding.storeName, legalName: settings.legalName, gstin: settings.gstin, fssai: settings.fssai, address: branding.address, phone: branding.phone };
+  const logo = opts.logoUrl ?? branding.logoUrl;
+  const site = opts.siteUrl ?? (typeof window === "undefined" ? "" : window.location.origin);
   const at = new Date(bill.createdAt);
   const date = at.toLocaleDateString("en-IN", { day: "2-digit", month: "short", year: "numeric", timeZone: "Asia/Kolkata" });
   const time = at.toLocaleTimeString("en-IN", { hour: "2-digit", minute: "2-digit", timeZone: "Asia/Kolkata" });
@@ -50,14 +60,16 @@ export function receiptHtml(bill: StoreBill, branding: Branding, settings: Store
     .total { font-size: 15px; font-weight: 800; }
     table { width: 100%; border-collapse: collapse; font-size: 9.5px; } th, td { text-align: right; padding: 1px 0; } th:first-child, td:first-child { text-align: left; }
     @media screen { body { margin: 14px auto; } }
+    .logo { display: block; width: ${pp.page === 58 ? 16 : 20}mm; height: auto; margin: 0 auto 3px; filter: grayscale(1) contrast(1.4); }
+    .qr { display: block; width: ${pp.page === 58 ? 24 : 28}mm; height: auto; margin: 0 auto 2px; image-rendering: pixelated; }
     .void { border: 2px solid #000; padding: 3px; margin: 4px 0; font-weight: 800; text-align: center; font-size: 13px; }
   </style></head><body>
-    <div class="c"><h1>${esc(branding.storeName)}</h1>
-      ${settings.legalName && settings.legalName !== branding.storeName ? `<div class="s">${esc(settings.legalName)}</div>` : ""}
-      <div class="s">${esc(branding.address)}</div>
-      ${branding.phone ? `<div class="s">Ph: ${esc(branding.phone)}</div>` : ""}
-      ${settings.gstin ? `<div class="s b">GSTIN: ${esc(settings.gstin)}</div>` : ""}
-      ${settings.fssai ? `<div class="s">FSSAI: ${esc(settings.fssai)}</div>` : ""}
+    <div class="c">${logo ? `<img class="logo" src="${esc(logo)}" alt="">` : ""}<h1>${esc(shop.name)}</h1>
+      ${shop.legalName && shop.legalName !== shop.name ? `<div class="s">${esc(shop.legalName)}</div>` : ""}
+      ${shop.address ? `<div class="s">${esc(shop.address)}</div>` : ""}
+      ${shop.phone ? `<div class="s">Ph: ${esc(shop.phone)}</div>` : ""}
+      ${shop.gstin ? `<div class="s b">GSTIN: ${esc(shop.gstin)}</div>` : ""}
+      ${shop.fssai ? `<div class="s">FSSAI: ${esc(shop.fssai)}</div>` : ""}
       <div class="b" style="margin-top:4px">TAX INVOICE</div></div>
     ${opts.test ? `<div class="void">TEST PRINT · not a bill<br><span class="s">${pp.page} mm paper · ${esc(new Date().toLocaleString("en-IN", { timeZone: "Asia/Kolkata" }))}</span></div>` : ""}
     ${bill.status === "VOID" ? `<div class="void">CANCELLED${bill.voidReason ? ` · ${esc(bill.voidReason)}` : ""}</div>` : ""}
@@ -80,6 +92,7 @@ export function receiptHtml(bill: StoreBill, branding: Branding, settings: Store
     <div class="hr"></div>
     <div class="c s">Prices include GST · ${esc(settings.placeOfSupply || "")}</div>
     <div class="c b" style="margin-top:4px">Thank you! Visit again.</div>
+    ${site ? `<div class="c" style="margin-top:6px"><img class="qr" src="${qrDataUrl(site, 4)}" alt=""><div class="s">Scan to order online</div><div class="s b">${esc(site.replace(/^https?:\/\//, "").replace(/\/$/, ""))}</div></div>` : ""}
     <div class="c s">${esc(branding.email || "")}</div>
   </body></html>`;
 }
@@ -109,7 +122,9 @@ export function printBill(bill: StoreBill, branding: Branding, settings: StoreSe
       resolve();
       setTimeout(() => frame.remove(), 60_000);
     };
-    // Give fonts a moment to load so the first print looks right.
-    (frame.contentDocument?.fonts?.ready ?? Promise.resolve()).then(() => setTimeout(go, 120), () => setTimeout(go, 120));
+    // Wait for the logo, QR code and fonts so the first print looks right (at most 3 s).
+    const images = [...(frame.contentDocument?.images ?? [])].map((img) => (img.complete ? Promise.resolve() : new Promise<void>((r) => { img.onload = img.onerror = () => r(); })));
+    const ready = Promise.all([frame.contentDocument?.fonts?.ready ?? Promise.resolve(), ...images]);
+    Promise.race([ready, new Promise((r) => setTimeout(r, 3000))]).then(() => setTimeout(go, 120), () => setTimeout(go, 120));
   });
 }

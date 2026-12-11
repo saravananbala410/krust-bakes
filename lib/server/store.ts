@@ -5,7 +5,7 @@ const env = process.env;
 import { z } from "zod";
 import {
   galleryOf, HAMPER_CATEGORY, ORDER_STATUSES, PAYMENT_STATUSES, seedConfig, sellableCatalog, slug,
-  type AdminAction, type AdminData, type Customer, type AdminRole, type AdminUser, type AuditEntry, type PlaceOrderInput, type PublicConfig, type StoreOrder, MAX_LOCATIONS,
+  type AdminAction, type AdminData, type Customer, type AdminRole, type AdminUser, type AuditEntry, type PlaceOrderInput, type PublicConfig, type StoreOrder, MAX_LOCATIONS, MAX_SHOPS, MAIN_SHOP_ID,
 } from "@/lib/store-core";
 import type { Product } from "@/lib/types";
 import { isFestiveThemeId, themeOf } from "../festive-themes";
@@ -518,6 +518,26 @@ export async function runAction(admin: AdminRecord, action: AdminAction) {
       if (p.placeOfSupply !== undefined) settings.placeOfSupply = text(p.placeOfSupply, 60);
       next = { ...config, settings };
       entry = ["Settings updated", "Store & GST", Object.keys(p).join(", ")];
+      break;
+    }
+    case "shops.update": {
+      const list = (Array.isArray(action.shops) ? action.shops : []).slice(0, MAX_SHOPS);
+      const shops = list.map((s, i) => ({
+        id: i === 0 ? MAIN_SHOP_ID : (text(s?.id, 40).toLowerCase().replace(/[^a-z0-9-]/g, "") || `shop-${Date.now().toString(36)}-${i}`),
+        name: text(s?.name, 60), legalName: text(s?.legalName, 120), gstin: text(s?.gstin, 15).toUpperCase(), fssai: text(s?.fssai, 20),
+        address: text(s?.address, 240), phone: text(s?.phone, 20), billPrefix: text(s?.billPrefix, 6).toUpperCase(), active: s?.active !== false,
+      }));
+      if (!shops.length) throw new HttpError(400, "Add at least one shop");
+      for (const s of shops) {
+        if (!s.name) throw new HttpError(400, "Every shop needs a name");
+        if (!/^[A-Z0-9]{1,6}$/.test(s.billPrefix)) throw new HttpError(400, `Bill number prefix for ${s.name}: 1–6 letters or numbers, e.g. KA`);
+        if (s.gstin && !/^[0-9]{2}[A-Z0-9]{13}$/.test(s.gstin)) throw new HttpError(400, `GST number for ${s.name} should be 15 characters, e.g. 33ABCDE1234F1Z5`);
+      }
+      if (new Set(shops.map((s) => s.id)).size !== shops.length) throw new HttpError(400, "Two shops have the same id");
+      if (new Set(shops.map((s) => s.billPrefix)).size !== shops.length) throw new HttpError(400, "Each shop needs its own bill number prefix");
+      if (!shops.some((s) => s.active)) throw new HttpError(400, "Keep at least one shop active");
+      next = { ...config, shops };
+      entry = ["Shops updated", "Billing counters", shops.map((s) => `${s.name} (${s.billPrefix}${s.gstin ? ` · ${s.gstin}` : ""}${s.active ? "" : " · off"})`).join(", ")];
       break;
     }
     case "printer.update": {

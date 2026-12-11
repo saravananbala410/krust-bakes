@@ -1,5 +1,5 @@
 import { calculateInclusiveGst } from "@/lib/gst";
-import { BILL_PAYMENTS, BILLING_ROLES, sellableCatalog, type AdminUser, type BillLine, type NewBillInput, type StoreBill } from "@/lib/store-core";
+import { BILL_PAYMENTS, BILLING_ROLES, billingShops, MAIN_SHOP_ID, sellableCatalog, type AdminUser, type BillLine, type NewBillInput, type StoreBill } from "@/lib/store-core";
 import { database, getConfig, HttpError, logAudit, ready } from "./store";
 
 /*
@@ -87,36 +87,47 @@ export async function createBill(admin: AdminUser, input: NewBillInput): Promise
   assertBillingRole(admin);
   if (!BILL_PAYMENTS.includes(input.paymentMethod)) throw new HttpError(400, "Choose how the customer paid: cash, UPI or card");
   const phone = String(input.customerPhone ?? "").replace(/[^\d+]/g, "").slice(0, 15);
+  const config = await getConfig();
+  const shops = billingShops(config);
+  const shop = input.shopId ? shops.find((s) => s.id === input.shopId) : shops.length === 1 ? shops[0] : undefined;
+  if (!shop) throw new HttpError(400, input.shopId ? "This shop is switched off or no longer exists. Open the billing page again." : "Choose the shop you are billing for");
   const priced = await priceBill(input);
   const cashReceived = input.paymentMethod === "CASH" && Number(input.cashReceived) > 0 ? round2(Number(input.cashReceived)) : undefined;
   if (cashReceived !== undefined && (cashReceived < priced.payable || cashReceived > 1_000_000)) throw new HttpError(400, `Cash received is less than the bill total of ₹${priced.payable}`);
   await ensureTable();
-  // Bill numbers run 1, 2, 3…; if two counters save at the same moment, the second one retries with the next number.
+  // Each shop has its own bill numbers (prefix-00001, -00002…), as its GST invoices must run in their own series.
+  // Bills from before shops belong to the main shop and keep their numbers. If two counters save at the same
+  // moment, the second one retries with the next number.
   for (let attempt = 0; attempt < 5; attempt++) {
     const last = await database().prepare("SELECT COALESCE(MAX(seq), 0) AS seq FROM store_bills").first<{ seq: number }>();
     const seq = (last?.seq ?? 0) + 1;
+    const lastNo = await database().prepare(`SELECT COALESCE(MAX(COALESCE(json_extract(data, '$.number'), seq)), 0) AS n FROM store_bills WHERE COALESCE(json_extract(data, '$.shopId'), '${MAIN_SHOP_ID}') = ?`).bind(shop.id).first<{ n: number }>();
+    const number = (lastNo?.n ?? 0) + 1;
     const bill: StoreBill = {
-      id: `SB-${String(seq).padStart(5, "0")}`, seq, createdAt: new Date().toISOString(), cashier: admin.name, cashierId: admin.id,
+      id: `${shop.billPrefix}-${String(number).padStart(5, "0")}`, seq, number, shopId: shop.id,
+      shop: { id: shop.id, name: shop.name, legalName: shop.legalName, gstin: shop.gstin, fssai: shop.fssai, address: shop.address, phone: shop.phone },
+      createdAt: new Date().toISOString(), cashier: admin.name, cashierId: admin.id,
       customerName: text(input.customerName, 60) || undefined, customerPhone: phone || undefined,
       ...priced, paymentMethod: input.paymentMethod, status: "PAID",
       ...(cashReceived !== undefined ? { cashReceived, change: round2(cashReceived - priced.payable) } : {}),
     };
     try {
       await database().prepare("INSERT INTO store_bills (id, seq, data, created_at, status) VALUES (?, ?, ?, ?, ?)").bind(bill.id, seq, JSON.stringify(bill), bill.createdAt, bill.status).run();
-      await logAudit(admin.name, "Store bill created", bill.id, `₹${bill.payable} · ${bill.paymentMethod} · ${bill.items} item${bill.items === 1 ? "" : "s"}${bill.lines.some((l) => l.custom) ? ` · custom: ${bill.lines.filter((l) => l.custom).map((l) => l.name).join(", ")}` : ""}`, admin.role);
+      await logAudit(admin.name, "Store bill created", bill.id, `${shop.name} · ₹${bill.payable} · ${bill.paymentMethod} · ${bill.items} item${bill.items === 1 ? "" : "s"}${bill.lines.some((l) => l.custom) ? ` · custom: ${bill.lines.filter((l) => l.custom).map((l) => l.name).join(", ")}` : ""}`, admin.role);
       return bill;
     } catch (error) {
-      if (!/UNIQUE/i.test(String((error as Error).message))) throw error;
+      if (!/UNIQUE|PRIMARY KEY|constraint/i.test(String((error as Error).message))) throw error;
     }
   }
   throw new HttpError(409, "Could not save the bill. Please try again.");
 }
 
-/** Store bills between two IST days (inclusive), newest first. */
-export async function listBills(from: string, to: string): Promise<StoreBill[]> {
+/** Store bills between two IST days (inclusive), newest first; optionally only one shop's. */
+export async function listBills(from: string, to: string, shopId?: string): Promise<StoreBill[]> {
   await ensureTable();
   const { results } = await database().prepare(`SELECT data FROM store_bills WHERE date(created_at, '+${IST_OFFSET_MINUTES} minutes') BETWEEN ? AND ? ORDER BY seq DESC LIMIT 5000`).bind(from, to).all<{ data: string }>();
-  return results.map((r) => JSON.parse(r.data) as StoreBill);
+  const bills = results.map((r) => JSON.parse(r.data) as StoreBill);
+  return shopId ? bills.filter((b) => (b.shopId ?? MAIN_SHOP_ID) === shopId) : bills;
 }
 
 /** Cancels a bill (kept for the record, marked VOID). Dev and super admins only. */

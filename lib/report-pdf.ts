@@ -182,11 +182,12 @@ export async function downloadReportPdf(report: Report, branding: Branding) {
     text(sub, x + 3.5, y + 18, { size: 6.5, color: MUTED, maxWidth: tw - 6 });
   });
   y += th + 5;
+  if (st.shops.length > 1) table([{ label: "Shop", width: 102 }, { label: "Bills", width: 40, align: "right" }, { label: "Sales", width: CW - 142, align: "right" }], st.shops.map((x) => [x.shop, num(x.bills), rs(x.sales)]));
   table([{ label: "Paid by", width: 102 }, { label: "Bills", width: 40, align: "right" }, { label: "Sales", width: CW - 142, align: "right" }], st.payments.map((p) => [pretty(p.method), num(p.bills), rs(p.sales)]));
   if (st.list.length) {
     heading("Store bills", `${st.list.length} bill${st.list.length === 1 ? "" : "s"} in this period, including cancelled.`);
-    table([{ label: "Date", width: 24 }, { label: "Bill", width: 30 }, { label: "Cashier", width: 50 }, { label: "Items", width: 18, align: "right" }, { label: "Total", width: 28, align: "right" }, { label: "Paid by", width: CW - 150 }],
-      st.list.map((b) => [dayLabel(b.day), b.id, b.cashier, num(b.items), rs(b.payable), b.status === "VOID" ? "Cancelled" : pretty(b.paymentMethod)]));
+    table([{ label: "Date", width: 20 }, { label: "Bill", width: 26 }, { label: "Shop", width: 50 }, { label: "Cashier", width: 30 }, { label: "Items", width: 14, align: "right" }, { label: "Total", width: 24, align: "right" }, { label: "Paid by", width: CW - 164 }],
+      st.list.map((b) => [dayLabel(b.day), b.id, b.shop, b.cashier, num(b.items), rs(b.payable), b.status === "VOID" ? "Cancelled" : pretty(b.paymentMethod)]));
   }
 
   // ---------- Day by day ----------

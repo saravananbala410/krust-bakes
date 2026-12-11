@@ -15,7 +15,8 @@ export async function GET(request: Request) {
     const params = new URL(request.url).searchParams;
     let range: { from: string; to: string };
     try { range = validateRange(params.get("from") ?? istToday(), params.get("to") ?? istToday()); } catch (e) { throw new HttpError(400, (e as Error).message); }
-    return Response.json({ bills: await listBills(range.from, range.to), ...range }, { headers: { "Cache-Control": "no-store" } });
+    const shop = params.get("shop") || undefined;
+    return Response.json({ bills: await listBills(range.from, range.to, shop), ...range }, { headers: { "Cache-Control": "no-store" } });
   } catch (error) {
     return errorResponse(error);
   }

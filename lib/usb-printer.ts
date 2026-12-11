@@ -3,6 +3,7 @@
 import { useSyncExternalStore } from "react";
 import { printBill, type PrintOptions } from "./bill-print";
 import { receiptEscPos } from "./escpos";
+import { rasterFromImage, rasterFromQr } from "./receipt-images";
 import type { Branding, PrinterConnection, StoreBill, StoreSettings } from "./store-core";
 
 /*
@@ -119,7 +120,13 @@ export type PrintVia = PrinterConnection;
 export async function printReceipt(bill: StoreBill, branding: Branding, settings: StoreSettings, opts: PrintOptions & { connection?: PrinterConnection } = {}): Promise<PrintVia> {
   const via = opts.connection ?? "usb";
   if (via === "browser") { await printBill(bill, branding, settings, opts); return "browser"; }
-  const bytes = receiptEscPos(bill, branding, settings, opts);
+  // Logo at the top and the website QR code at the bottom, as printer bitmaps.
+  const narrow = opts.paperWidth === 58;
+  const siteUrl = opts.siteUrl ?? window.location.origin;
+  const logoUrl = opts.logoUrl ?? branding.logoUrl;
+  const logo = logoUrl ? await rasterFromImage(new URL(logoUrl, window.location.origin).href, narrow ? 128 : 160) : null;
+  const qr = siteUrl ? rasterFromQr(siteUrl, narrow ? 5 : 6) : null;
+  const bytes = receiptEscPos(bill, branding, settings, { ...opts, logo, qr, siteUrl });
   if (via === "rawbt") { sendRawBt(bytes); return "rawbt"; }
   if (!device || state.status !== "ready") throw new PrinterNotConnectedError();
   try {

@@ -19,9 +19,9 @@ export type AdminRole = "DEV_ADMIN" | "SUPER_ADMIN" | "SALES_ADMIN" | "BILLING_S
 export const ROLE_LABELS: Record<AdminRole, string> = { DEV_ADMIN: "Dev admin", SUPER_ADMIN: "Super admin", SALES_ADMIN: "Sales admin", BILLING_STAFF: "Billing staff" };
 /** Roles that can use the store billing counter (/billing). */
 export const BILLING_ROLES: AdminRole[] = ["DEV_ADMIN", "SUPER_ADMIN", "BILLING_STAFF"];
-export type AdminTab = "Overview" | "Orders" | "Recycle bin" | "Products" | "Categories" | "Hampers" | "GST" | "Customers & payments" | "Content studio" | "Social links" | "Locations" | "Printer" | "Settings" | "Admin users" | "History" | "Visitors" | "Store bills";
+export type AdminTab = "Overview" | "Orders" | "Recycle bin" | "Products" | "Categories" | "Hampers" | "GST" | "Customers & payments" | "Content studio" | "Social links" | "Locations" | "Shops" | "Printer" | "Settings" | "Admin users" | "History" | "Visitors" | "Store bills";
 export const ROLE_TABS: Record<AdminRole, AdminTab[]> = {
-  DEV_ADMIN: ["Overview", "Visitors", "Orders", "Store bills", "Recycle bin", "Products", "Categories", "Hampers", "GST", "Customers & payments", "Content studio", "Social links", "Locations", "Printer", "Settings", "Admin users", "History"],
+  DEV_ADMIN: ["Overview", "Visitors", "Orders", "Store bills", "Recycle bin", "Products", "Categories", "Hampers", "GST", "Customers & payments", "Content studio", "Social links", "Locations", "Shops", "Printer", "Settings", "Admin users", "History"],
   SUPER_ADMIN: ["Overview", "Orders", "Store bills", "Products", "Hampers", "GST", "Customers & payments", "Settings", "History"],
   SALES_ADMIN: ["Orders", "Customers & payments"],
   BILLING_STAFF: ["Store bills"],
@@ -61,11 +61,37 @@ export type StoreBill = {
   total: number; roundOff: number; payable: number;
   gst: Array<{ rate: number; taxable: number; cgst: number; sgst: number }>;
   paymentMethod: BillPayment;
+  /** Which shop made the bill, its number in that shop's series, and the shop details printed on it. Missing on bills from before shops: the main shop. */
+  shopId?: string; number?: number; shop?: BillShop;
   /** Cash bills: what the customer handed over and the change returned. */
   cashReceived?: number; change?: number;
   status: "PAID" | "VOID"; voidReason?: string; voidedBy?: string; voidedAt?: string;
 };
-export type NewBillInput = { lines: Array<{ productId: string; variantId: string; quantity: number; custom?: { name: string; price: number; gstRate: number } }>; discountType?: StoreBill["discountType"]; discountValue?: number; paymentMethod: BillPayment; customerName?: string; customerPhone?: string; cashReceived?: number };
+export type NewBillInput = { lines: Array<{ productId: string; variantId: string; quantity: number; custom?: { name: string; price: number; gstRate: number } }>; discountType?: StoreBill["discountType"]; discountValue?: number; paymentMethod: BillPayment; customerName?: string; customerPhone?: string; cashReceived?: number; shopId?: string };
+
+/** A physical shop with its own billing counter, GST number and bill number series. */
+export type Shop = { id: string; name: string; legalName: string; gstin: string; fssai: string; address: string; phone: string; billPrefix: string; active: boolean };
+export const MAX_SHOPS = 5;
+/** Shop details copied onto each bill when it is saved, so reprints stay correct after edits. */
+export type BillShop = Pick<Shop, "id" | "name" | "legalName" | "gstin" | "fssai" | "address" | "phone">;
+/** The first shop keeps this id: bills made before shops existed belong to it. */
+export const MAIN_SHOP_ID = "main";
+
+/** The shop built from the store's Branding/Settings, used until the dev admin sets up shops. */
+export function defaultShop(config: Pick<PublicConfig, "branding" | "settings">): Shop {
+  return { id: MAIN_SHOP_ID, name: config.branding.storeName, legalName: config.settings.legalName, gstin: config.settings.gstin, fssai: config.settings.fssai, address: config.branding.address, phone: config.branding.phone, billPrefix: "SB", active: true };
+}
+/** Shops that can bill now (active ones), or the default shop when none are set up. */
+export function billingShops(config: Pick<PublicConfig, "shops" | "branding" | "settings">): Shop[] {
+  const active = (config.shops ?? []).filter((s) => s.active);
+  return active.length ? active : [defaultShop(config)];
+}
+/** The shop details to print on a bill: the copy saved with it, else the shop's current details. */
+export function shopOfBill(bill: Pick<StoreBill, "shop" | "shopId">, config: Pick<PublicConfig, "shops" | "branding" | "settings">): BillShop {
+  if (bill.shop) return bill.shop;
+  const id = bill.shopId ?? MAIN_SHOP_ID;
+  return (config.shops ?? []).find((s) => s.id === id) ?? defaultShop(config);
+}
 
 /** The shop's receipt printer. Printing goes through the counter computer's browser and printer driver. */
 /**
@@ -91,6 +117,8 @@ export type PublicConfig = {
   storeMapUrl: string;
   /** Billing counter receipt printer (set by the dev admin). */
   printer: PrinterSettings;
+  /** The physical shops that bill at a counter (each has its own name, GSTIN and bill numbers). Empty: one shop from Branding/Settings. */
+  shops: Shop[];
   /** Computed on each request from server secrets; never stored. */
   payments?: { razorpay: boolean };
 };
@@ -121,6 +149,7 @@ export type AdminAction =
   | { type: "social.update"; links: SocialLinks }
   | { type: "locations.update"; locations: StoreLocation[]; storeMapUrl: string }
   | { type: "printer.update"; printer: PrinterSettings }
+  | { type: "shops.update"; shops: Shop[] }
   | { type: "branding.update"; patch: Partial<Branding> }
   | { type: "story.update"; story: Story }
   | { type: "hamper.save"; hamper: Hamper }
@@ -173,7 +202,7 @@ export function seedConfig(): PublicConfig {
       { id: "diwali-mini", name: "Sweet Little Hamper", description: "A small, thoughtful treat that fits every budget.", imageUrl: "/brand/krust-hero.png", price: 599, gstRate: 5, active: true,
         contents: ["Vanilla Tea Cake (200g)", "Walnut Brownies (200g)", "Golden Krust Cakes (4 pcs)", "Festive gift pouch"] },
     ],
-    locations: [], storeMapUrl: "", printer: { name: "Counter printer", model: "Retsol RTP-82UB", paperWidth: 80, connection: "usb" },
+    locations: [], storeMapUrl: "", printer: { name: "Counter printer", model: "Retsol RTP-82UB", paperWidth: 80, connection: "usb" }, shops: [],
     festive: { enabled: true, fireworks: true, theme: "diwali", intro: true, title: "Happy Diwali", subtitle: "Light up the festival with our handcrafted gift hampers", popupDelaySeconds: 4, repeatMinutes: 10 },
     settings: { minimumOrder: 750, deliveryFee: 0, gstRates: [0, 5, 18], gstin: "", fssai: "", legalName: "Krust Artisan Bakes", placeOfSupply: "Tamil Nadu (33)", googleClientId: "" },
     socialLinks: { instagram: "https://instagram.com/", facebook: "https://facebook.com/", twitter: "https://x.com/", whatsapp: "https://wa.me/919840477330" },

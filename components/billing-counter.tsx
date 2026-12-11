@@ -1,12 +1,12 @@
 "use client";
 
 import Link from "next/link";
-import { ArrowLeft, Banknote, Eye, CreditCard, FileText, LogOut, Minus, PackagePlus, PauseCircle, Percent, Plus, Printer, ReceiptText, Search, Smartphone, Trash2, UserRound, X } from "lucide-react";
+import { ArrowLeft, Banknote, Bluetooth, Eye, CreditCard, FileText, LogOut, Minus, PackagePlus, PauseCircle, Percent, Plus, Printer, ReceiptText, Search, Smartphone, Trash2, UserRound, X } from "lucide-react";
 import { type FormEvent, useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { toast } from "sonner";
 import { useAppStore } from "@/lib/app-store";
 import { receiptHtml, testBill } from "@/lib/bill-print";
-import { connectUsbPrinter, disconnectUsbPrinter, printReceipt, useUsbPrinter } from "@/lib/usb-printer";
+import { connectUsbPrinter, disconnectUsbPrinter, PrinterNotConnectedError, printInBrowser, printReceipt, useUsbPrinter } from "@/lib/usb-printer";
 import { formatInr } from "@/lib/gst";
 import { BILLING_ROLES, galleryOf, sellableCatalog, type BillPayment, type StoreBill } from "@/lib/store-core";
 import type { Product } from "@/lib/types";
@@ -78,6 +78,7 @@ const newId = (prefix: string) => `${prefix}${Date.now().toString(36).toUpperCas
 
 function CounterScreen() {
   const { config, me, logout } = useAppStore();
+  const print = useReceiptPrinter();
   const products = useMemo(() => sellableCatalog(config).filter((p) => p.active !== false), [config]);
   const categories = useMemo(() => [...new Set(products.map((p) => p.category))], [products]);
   const gstRates = config.settings.gstRates;
@@ -162,7 +163,7 @@ function CounterScreen() {
       const bill = res.bill as StoreBill;
       setLastBill(bill); reset(); setTodayKey((k) => k + 1);
       toast.success(`Bill ${bill.id} saved · ${formatInr(bill.payable)}${bill.change ? ` · change ${formatInr(bill.change)}` : ""}`);
-      await printReceipt(bill, config.branding, config.settings, { paperWidth: config.printer?.paperWidth });
+      await print(bill);
       searchRef.current?.focus();
     } catch (e) {
       toast.error((e as Error).message);
@@ -289,7 +290,7 @@ function CounterScreen() {
           </div>
           <button onClick={() => void save()} disabled={!lines.length || saving || cashShort} title="Save & print (F9)" className="flex h-14 w-full items-center justify-center gap-2 rounded-2xl bg-krust text-base font-extrabold text-white shadow-lg transition hover:bg-krust-deep disabled:cursor-not-allowed disabled:opacity-50"><Printer size={18} /> {saving ? "Saving…" : `Save & print · ${formatInr(t.payable)}`}</button>
           <p className="hidden text-center text-[10px] text-cocoa lg:block"><kbd className="rounded bg-cream px-1">/</kbd> search · <kbd className="rounded bg-cream px-1">Enter</kbd> add top match · <kbd className="rounded bg-cream px-1">F2</kbd> custom item · <kbd className="rounded bg-cream px-1">F9</kbd> save &amp; print</p>
-          {lastBill && <div className="flex items-center justify-between rounded-xl bg-mint px-3 py-2 text-xs font-bold text-[#2f7a4a]"><span>Last bill {lastBill.id} · {formatInr(lastBill.payable)}{lastBill.change ? ` · change ${formatInr(lastBill.change)}` : ""}</span><button onClick={() => void printReceipt(lastBill, config.branding, config.settings, { paperWidth: config.printer?.paperWidth })} className="flex items-center gap-1 underline"><Printer size={12} /> Print again</button></div>}
+          {lastBill && <div className="flex items-center justify-between rounded-xl bg-mint px-3 py-2 text-xs font-bold text-[#2f7a4a]"><span>Last bill {lastBill.id} · {formatInr(lastBill.payable)}{lastBill.change ? ` · change ${formatInr(lastBill.change)}` : ""}</span><button onClick={() => void print(lastBill)} className="flex items-center gap-1 underline"><Printer size={12} /> Print again</button></div>}
         </div>
       </aside>
     </div>
@@ -314,12 +315,35 @@ function CounterScreen() {
   </main>;
 }
 
+/**
+ * Prints a receipt the way the dev admin set up the printer. When direct printing can't reach the
+ * printer it says so (with Print in browser as a manual choice) instead of opening the PDF page.
+ */
+function useReceiptPrinter() {
+  const config = useAppStore((s) => s.config);
+  return useCallback(async (bill: StoreBill, test = false) => {
+    const opts = { paperWidth: config.printer?.paperWidth, connection: config.printer?.connection, test };
+    try {
+      const via = await printReceipt(bill, config.branding, config.settings, opts);
+      if (test) toast.success(via === "rawbt" ? "Test receipt sent to RawBT" : via === "usb" ? "Test receipt sent to the printer" : "Test receipt opened in the print window");
+      return via;
+    } catch (e) {
+      if (e instanceof PrinterNotConnectedError) toast.error("Printer not connected", { description: "Tap Connect printer at the top, then Print again.", duration: 8000, action: { label: "Print in browser", onClick: () => void printInBrowser(bill, config.branding, config.settings, opts) } });
+      else toast.error((e as Error).message);
+      return null;
+    }
+  }, [config]);
+}
+
 /** Header chip: connect the USB receipt printer (Android tablet / Chrome), see its status, test it. */
 function PrinterChip() {
   const { config } = useAppStore();
   const usb = useUsbPrinter();
-  const test = () => void printReceipt(testBill(), config.branding, config.settings, { paperWidth: config.printer?.paperWidth, test: true }).then((how) => toast.success(how === "usb" ? "Test receipt sent to the printer" : "Test receipt opened in the print window"));
-  if (!usb.supported) return <button onClick={test} title="Test print" className="hidden h-10 items-center gap-1.5 rounded-full border border-petal bg-white px-3 text-xs font-bold hover:border-krust hover:text-krust sm:flex"><Printer size={15} /><span className="hidden xl:inline">Test print</span></button>;
+  const print = useReceiptPrinter();
+  const test = () => void print(testBill(), true);
+  const connection = config.printer?.connection ?? "usb";
+  if (connection === "rawbt") return <button onClick={test} title="Bluetooth printing through the RawBT app · tap for a test receipt" className="flex h-10 items-center gap-1.5 rounded-full border border-[#2f7a4a]/30 bg-mint px-3 text-xs font-bold text-[#2f7a4a]"><Bluetooth size={15} /><span className="hidden sm:inline">Bluetooth · Test print</span></button>;
+  if (connection === "browser" || !usb.supported) return <button onClick={test} title="Test print" className="hidden h-10 items-center gap-1.5 rounded-full border border-petal bg-white px-3 text-xs font-bold hover:border-krust hover:text-krust sm:flex"><Printer size={15} /><span className="hidden xl:inline">Test print</span></button>;
   if (usb.status === "ready") return <div className="flex h-10 items-center gap-1 rounded-full border border-[#2f7a4a]/30 bg-mint pl-3 pr-1 text-xs font-bold text-[#2f7a4a]">
     <span className="h-2 w-2 rounded-full bg-[#2f7a4a]" /><span className="hidden max-w-36 truncate md:inline" title={usb.name}>{usb.name}</span>
     <button onClick={test} title="Test print" className="grid h-8 w-8 place-items-center rounded-full hover:bg-white"><Printer size={14} /></button>
@@ -372,6 +396,7 @@ function CustomItemDialog({ gstRates, initialName, onAdd, onClose }: { gstRates:
 /** List of store bills with totals, reprint and (for dev/super admins) cancel. Used at the counter and in admin. */
 export function StoreBillsPanel({ compact = false }: { compact?: boolean }) {
   const { config, me } = useAppStore();
+  const print = useReceiptPrinter();
   const today = istToday();
   const presets: Array<[string, string, string]> = [["Today", today, today], ["Yesterday", shiftDay(today, -1), shiftDay(today, -1)], ["Last 7 days", shiftDay(today, -6), today], ["This month", `${today.slice(0, 8)}01`, today]];
   const [[from, to], setRange] = useState<[string, string]>([today, today]);
@@ -414,7 +439,7 @@ export function StoreBillsPanel({ compact = false }: { compact?: boolean }) {
       <div className="min-w-0 flex-1"><p className="text-sm font-extrabold">{b.id} {b.status === "VOID" && <span className="badge ml-1 bg-[#eee] text-[#666]">Cancelled</span>}</p><p className="truncate text-[11px] text-cocoa">{new Date(b.createdAt).toLocaleString("en-IN", { day: "numeric", month: "short", hour: "2-digit", minute: "2-digit", timeZone: "Asia/Kolkata" })} · {b.items} item{b.items === 1 ? "" : "s"} · {b.paymentMethod} · {b.cashier}{b.customerName ? ` · ${b.customerName}` : ""}{b.voidReason ? ` · ${b.voidReason}` : ""}</p></div>
       <p className="font-display text-lg">{formatInr(b.payable)}</p>
       <button onClick={() => setViewing(b)} className="flex h-8 items-center gap-1 rounded-lg border border-petal bg-white px-2.5 text-[11px] font-bold hover:border-krust hover:text-krust"><Eye size={12} /> View</button>
-      <button onClick={() => void printReceipt(b, config.branding, config.settings, { paperWidth: config.printer?.paperWidth })} className="flex h-8 items-center gap-1 rounded-lg bg-ink px-2.5 text-[11px] font-bold text-white"><Printer size={12} /> Print</button>
+      <button onClick={() => void print(b)} className="flex h-8 items-center gap-1 rounded-lg bg-ink px-2.5 text-[11px] font-bold text-white"><Printer size={12} /> Print</button>
       {canVoid && b.status === "PAID" && <button onClick={() => void cancel(b)} className="h-8 rounded-lg border border-petal px-2.5 text-[11px] font-bold text-krust hover:border-krust">Cancel</button>}
     </div>)}</div>
     {viewing && <div className="fixed inset-0 z-[60] grid place-items-center bg-ink/50 p-4 backdrop-blur-sm" role="dialog" aria-modal="true" aria-label={`Bill ${viewing.id}`}>
@@ -423,7 +448,7 @@ export function StoreBillsPanel({ compact = false }: { compact?: boolean }) {
         <div className="flex items-center justify-between border-b border-petal px-4 py-3"><p className="font-display text-xl">Bill {viewing.id}</p><button onClick={() => setViewing(null)} aria-label="Close" className="grid h-9 w-9 place-items-center rounded-full border border-petal"><X size={15} /></button></div>
         {/* The same receipt that prints, shown at its real 80 mm width. */}
         <iframe title={`Bill ${viewing.id}`} srcDoc={receiptHtml(viewing, config.branding, config.settings, { paperWidth: config.printer?.paperWidth })} className="h-[60vh] w-full flex-1 border-0 bg-white" style={{ minHeight: 360 }} />
-        <div className="flex gap-2 border-t border-petal p-3"><button onClick={() => void printReceipt(viewing, config.branding, config.settings, { paperWidth: config.printer?.paperWidth })} className="action flex-1 justify-center"><Printer size={14} /> Print</button>{canVoid && viewing.status === "PAID" && <button onClick={() => { const b = viewing; setViewing(null); void cancel(b); }} className="h-11 rounded-xl border border-petal px-4 text-xs font-bold text-krust hover:border-krust">Cancel bill</button>}</div>
+        <div className="flex gap-2 border-t border-petal p-3"><button onClick={() => void print(viewing)} className="action flex-1 justify-center"><Printer size={14} /> Print</button>{canVoid && viewing.status === "PAID" && <button onClick={() => { const b = viewing; setViewing(null); void cancel(b); }} className="h-11 rounded-xl border border-petal px-4 text-xs font-bold text-krust hover:border-krust">Cancel bill</button>}</div>
       </div>
     </div>}
     {bills && !list.length && <p className="rounded-2xl border border-dashed border-petal py-10 text-center text-sm text-cocoa">No store bills in this period.</p>}

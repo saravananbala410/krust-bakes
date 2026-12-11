@@ -68,7 +68,12 @@ export type StoreBill = {
 export type NewBillInput = { lines: Array<{ productId: string; variantId: string; quantity: number; custom?: { name: string; price: number; gstRate: number } }>; discountType?: StoreBill["discountType"]; discountValue?: number; paymentMethod: BillPayment; customerName?: string; customerPhone?: string; cashReceived?: number };
 
 /** The shop's receipt printer. Printing goes through the counter computer's browser and printer driver. */
-export type PrinterSettings = { name: string; model: string; paperWidth: 80 | 58 };
+/**
+ * How the counter reaches the printer: "rawbt" = Bluetooth through the RawBT app (Android),
+ * "usb" = USB cable straight from Chrome (WebUSB), "browser" = the browser's print window.
+ */
+export type PrinterConnection = "rawbt" | "usb" | "browser";
+export type PrinterSettings = { name: string; model: string; paperWidth: 80 | 58; connection: PrinterConnection };
 
 /** A store location shown in the site footer. */
 export type StoreLocation = { id: string; name: string; address: string; phone: string; mapUrl: string };
@@ -168,7 +173,7 @@ export function seedConfig(): PublicConfig {
       { id: "diwali-mini", name: "Sweet Little Hamper", description: "A small, thoughtful treat that fits every budget.", imageUrl: "/brand/krust-hero.png", price: 599, gstRate: 5, active: true,
         contents: ["Vanilla Tea Cake (200g)", "Walnut Brownies (200g)", "Golden Krust Cakes (4 pcs)", "Festive gift pouch"] },
     ],
-    locations: [], storeMapUrl: "", printer: { name: "Counter printer", model: "Retsol RTP-82UB", paperWidth: 80 },
+    locations: [], storeMapUrl: "", printer: { name: "Counter printer", model: "Retsol RTP-82UB", paperWidth: 80, connection: "usb" },
     festive: { enabled: true, fireworks: true, theme: "diwali", intro: true, title: "Happy Diwali", subtitle: "Light up the festival with our handcrafted gift hampers", popupDelaySeconds: 4, repeatMinutes: 10 },
     settings: { minimumOrder: 750, deliveryFee: 0, gstRates: [0, 5, 18], gstin: "", fssai: "", legalName: "Krust Artisan Bakes", placeOfSupply: "Tamil Nadu (33)", googleClientId: "" },
     socialLinks: { instagram: "https://instagram.com/", facebook: "https://facebook.com/", twitter: "https://x.com/", whatsapp: "https://wa.me/919840477330" },

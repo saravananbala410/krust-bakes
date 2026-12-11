@@ -6,13 +6,13 @@ import { FormEvent, useEffect, useMemo, useRef, useState } from "react";
 import { toast } from "sonner";
 import { useAppStore } from "@/lib/app-store";
 import { calculateInclusiveGst, formatInr } from "@/lib/gst";
-import { ORDER_STATUSES, PAYMENT_STATUSES, ROLE_LABELS, ROLE_TABS, type AdminRole, type AdminTab, type AdminUser, type AuditEntry, galleryOf, MAX_PHOTOS, type CarouselSlide, type Faq, type Festive, type Hamper, type StoreLocation, MAX_LOCATIONS, type StoreOrder, type TeamMember, type Testimonial } from "@/lib/store-core";
+import { ORDER_STATUSES, PAYMENT_STATUSES, ROLE_LABELS, ROLE_TABS, type AdminRole, type AdminTab, type AdminUser, type AuditEntry, galleryOf, MAX_PHOTOS, type CarouselSlide, type Faq, type Festive, type Hamper, type StoreLocation, MAX_LOCATIONS, type PrinterSettings, type StoreOrder, type TeamMember, type Testimonial } from "@/lib/store-core";
 import type { Product, Variant } from "@/lib/types";
 import { downloadXlsx } from "@/lib/xlsx";
 import { socialIcons, socialLabels } from "./social-icons";
 import { StoreBillsPanel } from "./billing-counter";
 import { testBill } from "@/lib/bill-print";
-import { printReceipt } from "@/lib/usb-printer";
+import { PrinterNotConnectedError, printReceipt } from "@/lib/usb-printer";
 import { FESTIVE_THEME_IDS, FESTIVE_THEMES, type FestiveThemeId, themeOf, themeStyle } from "@/lib/festive-themes";
 
 type Tab = AdminTab;
@@ -733,10 +733,13 @@ function LocationsPanel() {
 function PrinterPanel() {
   const config = useAppStore((s) => s.config);
   const run = useDispatch();
-  const [form, setForm] = useState(config.printer ?? { name: "Counter printer", model: "Retsol RTP-82UB", paperWidth: 80 as const });
+  // The server fills in defaults for any field an older saved config doesn't have.
+  const [form, setForm] = useState<PrinterSettings>(config.printer);
   const origin = typeof window === "undefined" ? "https://krustbakes.com" : window.location.origin;
   const shortcut = `"C:\\Program Files\\Google\\Chrome\\Application\\chrome.exe" --kiosk-printing --user-data-dir="C:\\KrustBilling" --app=${origin}/billing`;
-  const test = () => void printReceipt(testBill(), config.branding, config.settings, { paperWidth: form.paperWidth, test: true });
+  const test = () => void printReceipt(testBill(), config.branding, config.settings, { paperWidth: form.paperWidth, connection: form.connection, test: true })
+    .then((via) => toast.success(via === "rawbt" ? "Test receipt sent to RawBT" : via === "usb" ? "Test receipt sent to the printer" : "Test receipt opened in the print window"))
+    .catch((e: Error) => toast.error(e instanceof PrinterNotConnectedError ? "Printer not connected on this device. Connect it from the billing counter (Connect printer)." : e.message));
   const copy = () => navigator.clipboard.writeText(shortcut).then(() => toast.success("Shortcut copied"), () => toast.error("Could not copy. Select the text and copy it."));
   const steps: Array<[string, React.ReactNode]> = [
     ["Install the printer", <>Install the <b>{form.model || "printer"}</b> driver on the counter computer (from the printer&apos;s CD or the seller), connect it by USB and print Windows&apos; own test page once.</>],
@@ -752,25 +755,41 @@ function PrinterPanel() {
         <Field label="Model" value={form.model} maxLength={60} onChange={(e) => setForm({ ...form, model: e.target.value })} placeholder="Retsol RTP-82UB" />
       </div>
       <div><span className="label">Paper width</span><div className="flex gap-2">{([80, 58] as const).map((w) => <button key={w} type="button" onClick={() => setForm({ ...form, paperWidth: w })} aria-pressed={form.paperWidth === w} className={`h-11 flex-1 rounded-xl border-2 text-sm font-extrabold ${form.paperWidth === w ? "border-krust bg-krust text-white" : "border-petal bg-white"}`}>{w} mm {w === 80 ? "(3 inch)" : "(2 inch)"}</button>)}</div></div>
+      <div><span className="label">How the counter connects to the printer</span><div className="grid gap-2 sm:grid-cols-3">{([
+        ["rawbt", "Bluetooth (RawBT)", "Android tablet, via the free RawBT app. No print window."],
+        ["usb", "USB cable", "Printer plugged into the tablet (OTG) and connected in Chrome. No print window."],
+        ["browser", "Print window", "Windows computer with the printer driver installed."],
+      ] as const).map(([value, title, note]) => <button key={value} type="button" onClick={() => setForm({ ...form, connection: value })} aria-pressed={form.connection === value} className={`rounded-xl border-2 p-3 text-left transition ${form.connection === value ? "border-krust bg-blush" : "border-petal bg-white hover:border-krust/50"}`}><span className="block text-sm font-extrabold">{title}</span><span className="mt-0.5 block text-[11px] text-cocoa">{note}</span></button>)}</div></div>
       <button className="action"><Check size={15} /> Save printer</button>
     </form>
-    <section className="mt-6 rounded-2xl border-2 border-krust bg-white p-5">
-      <h3 className="text-lg">Android tablet (direct printing)</h3>
+    {form.connection === "rawbt" && <section className="mt-6 rounded-2xl border-2 border-krust bg-white p-5">
+      <h3 className="text-lg">Bluetooth printing with RawBT (Android tablet)</h3>
+      <p className="mt-1 text-xs text-cocoa">Chrome can&apos;t talk to classic Bluetooth printers directly, so the free RawBT app does the Bluetooth part. The website sends each receipt to RawBT, which prints it straight away.</p>
+      <ol className="mt-4 space-y-4">{([
+        ["Pair the printer", <>Close any other printer app first (only one app can hold the printer). On the tablet: <b>Settings → Bluetooth → Pair new device</b> → choose the printer. If it asks for a PIN, try <b>0000</b> or <b>1234</b>.</>],
+        ["Install RawBT", <>From the Play Store install <b>RawBT</b> (&ldquo;RawBT ESC/POS thermal printer driver&rdquo;). Or just press <b>Print test receipt</b> on the tablet: if RawBT isn&apos;t installed, Chrome opens its Play Store page.</>],
+        ["Choose the printer in RawBT", <>Open RawBT → <b>Settings</b> → connection <b>Bluetooth</b> → pick your printer. Set the paper to <b>{form.paperWidth} mm</b> and use RawBT&apos;s own <b>Test</b> button once.</>],
+        ["Save here", <>Keep <b>Bluetooth (RawBT)</b> selected above and press <b>Save printer</b>.</>],
+        ["Print", <>On the billing counter press <b>Save &amp; print</b>. RawBT opens for a moment and prints. If Android asks which app to use, choose <b>RawBT → Always</b>.</>],
+      ] as Array<[string, React.ReactNode]>).map(([title, body], i) => <li key={title} className="flex gap-3"><span className="grid h-7 w-7 shrink-0 place-items-center rounded-full bg-krust text-xs font-extrabold text-white">{i + 1}</span><div><p className="text-sm font-extrabold">{title}</p><p className="mt-0.5 text-xs leading-5 text-cocoa">{body}</p></div></li>)}</ol>
+    </section>}
+    {form.connection === "usb" && <section className="mt-6 rounded-2xl border-2 border-krust bg-white p-5">
+      <h3 className="text-lg">Android tablet with a USB cable (direct printing)</h3>
       <ol className="mt-4 space-y-4">{([
         ["Connect the printer", <>Plug the printer into the tablet with a <b>USB OTG cable/adapter</b> (USB-C or micro-USB to USB-A). Switch the printer on with paper loaded.</>],
         ["Open the billing counter in Chrome", <>On the tablet open <b>Chrome</b> and go to <b>{origin.replace(/^https?:\/\//, "")}/billing</b>, then sign in. Tip: Chrome menu → <b>Add to Home screen</b> for an app icon.</>],
         ["Connect once", <>Tap <b>Connect printer</b> at the top, pick the printer in the list and tap <b>Connect</b>. If Android asks to allow Chrome to use the USB device, tap <b>OK</b> (tick &ldquo;always&rdquo;).</>],
         ["Print", <>The chip turns green. Tap its printer icon for a test receipt. From now on <b>Save &amp; print</b> prints straight away with no print window. The tablet remembers the printer.</>],
       ] as Array<[string, React.ReactNode]>).map(([title, body], i) => <li key={title} className="flex gap-3"><span className="grid h-7 w-7 shrink-0 place-items-center rounded-full bg-krust text-xs font-extrabold text-white">{i + 1}</span><div><p className="text-sm font-extrabold">{title}</p><p className="mt-0.5 text-xs leading-5 text-cocoa">{body}</p></div></li>)}</ol>
-      <p className="mt-4 text-[11px] leading-5 text-cocoa">If the printer is unplugged, Save &amp; print falls back to the normal print window so a receipt is never lost.</p>
-    </section>
-    <section className="mt-6 rounded-2xl border border-petal bg-white p-5">
-      <h3 className="text-lg">Windows computer (alternative)</h3>
+      <p className="mt-4 text-[11px] leading-5 text-cocoa">If the printer isn&apos;t connected, the counter says so (with a Print in browser option) instead of opening the PDF page.</p>
+    </section>}
+    {form.connection === "browser" && <section className="mt-6 rounded-2xl border border-petal bg-white p-5">
+      <h3 className="text-lg">Windows computer</h3>
       <ol className="mt-4 space-y-4">{steps.map(([title, body], i) => <li key={title} className="flex gap-3"><span className="grid h-7 w-7 shrink-0 place-items-center rounded-full bg-krust text-xs font-extrabold text-white">{i + 1}</span><div><p className="text-sm font-extrabold">{title}</p><p className="mt-0.5 text-xs leading-5 text-cocoa">{body}</p></div></li>)}</ol>
       <div className="mt-4 rounded-xl bg-ink p-3 text-[11px] text-white"><p className="mb-1.5 font-bold text-white/70">Shortcut target (Windows)</p><code className="block break-all font-mono">{shortcut}</code></div>
       <button onClick={copy} className="action secondary mt-3"><Copy size={14} /> Copy shortcut</button>
       <p className="mt-4 text-[11px] leading-5 text-cocoa">This printer connects by USB, so it can&apos;t be reached over the internet by an ID; printing always goes through the counter computer it is plugged into. One-click printing only works in the window opened from the shortcut; elsewhere the normal print window appears.</p>
-    </section>
+    </section>}
   </div>;
 }
 

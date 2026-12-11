@@ -522,9 +522,10 @@ export async function runAction(admin: AdminRecord, action: AdminAction) {
     }
     case "printer.update": {
       const p = action.printer ?? {};
-      const printer = { name: text(p.name, 60) || "Counter printer", model: text(p.model, 60), paperWidth: Number(p.paperWidth) === 58 ? 58 as const : 80 as const };
+      const connection = (["rawbt", "usb", "browser"] as const).find((c) => c === p.connection) ?? "usb";
+      const printer = { name: text(p.name, 60) || "Counter printer", model: text(p.model, 60), paperWidth: Number(p.paperWidth) === 58 ? 58 as const : 80 as const, connection };
       next = { ...config, printer };
-      entry = ["Receipt printer updated", printer.name, `${printer.model || "Model not set"} · ${printer.paperWidth} mm paper`];
+      entry = ["Receipt printer updated", printer.name, `${printer.model || "Model not set"} · ${printer.paperWidth} mm paper · ${{ rawbt: "Bluetooth (RawBT)", usb: "USB cable", browser: "Browser print" }[connection]}`];
       break;
     }
     case "locations.update": {

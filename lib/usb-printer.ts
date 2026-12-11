@@ -3,7 +3,7 @@
 import { useSyncExternalStore } from "react";
 import { printBill, type PrintOptions } from "./bill-print";
 import { receiptEscPos } from "./escpos";
-import type { Branding, StoreBill, StoreSettings } from "./store-core";
+import type { Branding, PrinterConnection, StoreBill, StoreSettings } from "./store-core";
 
 /*
  * Direct USB printing from Chrome (Android tablet or desktop) with WebUSB: the receipt printer is
@@ -94,20 +94,44 @@ async function sendUsb(bytes: Uint8Array) {
   }
 }
 
+/** Raised when direct printing is chosen but the printer isn't connected (no PDF/print window fallback). */
+export class PrinterNotConnectedError extends Error {
+  constructor() { super("Printer not connected. Tap Connect printer, then Print again."); this.name = "PrinterNotConnectedError"; }
+}
+
+/** Hands ESC/POS bytes to the RawBT app, which prints them over Bluetooth without a print window. */
+function sendRawBt(bytes: Uint8Array) {
+  let bin = "";
+  for (let i = 0; i < bytes.length; i += 0x8000) bin += String.fromCharCode(...bytes.subarray(i, i + 0x8000));
+  // If RawBT isn't installed, Chrome opens its Play Store page instead.
+  window.location.href = `intent:base64,${btoa(bin)}#Intent;scheme=rawbt;package=ru.a402d.rawbtprinter;end;`;
+}
+
+export type PrintVia = PrinterConnection;
+
 /**
- * Prints a receipt: straight to the USB printer when one is connected, otherwise through the
- * browser's print window. Returns how it was printed.
+ * Prints a receipt the way the dev admin set up the printer:
+ *  - "rawbt": Bluetooth through the RawBT app (Android), no print window.
+ *  - "usb": USB cable straight from Chrome; if the printer isn't connected it throws
+ *    PrinterNotConnectedError instead of opening the print/PDF window.
+ *  - "browser": the browser's print window.
  */
-export async function printReceipt(bill: StoreBill, branding: Branding, settings: StoreSettings, opts: PrintOptions = {}): Promise<"usb" | "browser"> {
-  if (device && state.status === "ready") {
-    try {
-      await sendUsb(receiptEscPos(bill, branding, settings, opts));
-      return "usb";
-    } catch (err) {
-      set({ status: "error", error: (err as Error).message });
-      // Fall through to the print window so the customer still gets a receipt.
-    }
+export async function printReceipt(bill: StoreBill, branding: Branding, settings: StoreSettings, opts: PrintOptions & { connection?: PrinterConnection } = {}): Promise<PrintVia> {
+  const via = opts.connection ?? "usb";
+  if (via === "browser") { await printBill(bill, branding, settings, opts); return "browser"; }
+  const bytes = receiptEscPos(bill, branding, settings, opts);
+  if (via === "rawbt") { sendRawBt(bytes); return "rawbt"; }
+  if (!device || state.status !== "ready") throw new PrinterNotConnectedError();
+  try {
+    await sendUsb(bytes);
+    return "usb";
+  } catch (err) {
+    set({ status: "error", error: (err as Error).message });
+    throw new PrinterNotConnectedError();
   }
-  await printBill(bill, branding, settings, opts);
-  return "browser";
+}
+
+/** Opens the browser's print window for a receipt (the manual fallback the cashier can choose). */
+export function printInBrowser(bill: StoreBill, branding: Branding, settings: StoreSettings, opts: PrintOptions = {}) {
+  return printBill(bill, branding, settings, opts);
 }

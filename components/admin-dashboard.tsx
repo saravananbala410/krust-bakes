@@ -11,7 +11,8 @@ import type { Product, Variant } from "@/lib/types";
 import { downloadXlsx } from "@/lib/xlsx";
 import { socialIcons, socialLabels } from "./social-icons";
 import { StoreBillsPanel } from "./billing-counter";
-import { printBill, testBill } from "@/lib/bill-print";
+import { testBill } from "@/lib/bill-print";
+import { printReceipt } from "@/lib/usb-printer";
 import { FESTIVE_THEME_IDS, FESTIVE_THEMES, type FestiveThemeId, themeOf, themeStyle } from "@/lib/festive-themes";
 
 type Tab = AdminTab;
@@ -735,7 +736,7 @@ function PrinterPanel() {
   const [form, setForm] = useState(config.printer ?? { name: "Counter printer", model: "Retsol RTP-82UB", paperWidth: 80 as const });
   const origin = typeof window === "undefined" ? "https://krustbakes.com" : window.location.origin;
   const shortcut = `"C:\\Program Files\\Google\\Chrome\\Application\\chrome.exe" --kiosk-printing --user-data-dir="C:\\KrustBilling" --app=${origin}/billing`;
-  const test = () => void printBill(testBill(), config.branding, config.settings, { paperWidth: form.paperWidth, test: true });
+  const test = () => void printReceipt(testBill(), config.branding, config.settings, { paperWidth: form.paperWidth, test: true });
   const copy = () => navigator.clipboard.writeText(shortcut).then(() => toast.success("Shortcut copied"), () => toast.error("Could not copy. Select the text and copy it."));
   const steps: Array<[string, React.ReactNode]> = [
     ["Install the printer", <>Install the <b>{form.model || "printer"}</b> driver on the counter computer (from the printer&apos;s CD or the seller), connect it by USB and print Windows&apos; own test page once.</>],
@@ -753,8 +754,18 @@ function PrinterPanel() {
       <div><span className="label">Paper width</span><div className="flex gap-2">{([80, 58] as const).map((w) => <button key={w} type="button" onClick={() => setForm({ ...form, paperWidth: w })} aria-pressed={form.paperWidth === w} className={`h-11 flex-1 rounded-xl border-2 text-sm font-extrabold ${form.paperWidth === w ? "border-krust bg-krust text-white" : "border-petal bg-white"}`}>{w} mm {w === 80 ? "(3 inch)" : "(2 inch)"}</button>)}</div></div>
       <button className="action"><Check size={15} /> Save printer</button>
     </form>
+    <section className="mt-6 rounded-2xl border-2 border-krust bg-white p-5">
+      <h3 className="text-lg">Android tablet (direct printing)</h3>
+      <ol className="mt-4 space-y-4">{([
+        ["Connect the printer", <>Plug the printer into the tablet with a <b>USB OTG cable/adapter</b> (USB-C or micro-USB to USB-A). Switch the printer on with paper loaded.</>],
+        ["Open the billing counter in Chrome", <>On the tablet open <b>Chrome</b> and go to <b>{origin.replace(/^https?:\/\//, "")}/billing</b>, then sign in. Tip: Chrome menu → <b>Add to Home screen</b> for an app icon.</>],
+        ["Connect once", <>Tap <b>Connect printer</b> at the top, pick the printer in the list and tap <b>Connect</b>. If Android asks to allow Chrome to use the USB device, tap <b>OK</b> (tick &ldquo;always&rdquo;).</>],
+        ["Print", <>The chip turns green. Tap its printer icon for a test receipt. From now on <b>Save &amp; print</b> prints straight away with no print window. The tablet remembers the printer.</>],
+      ] as Array<[string, React.ReactNode]>).map(([title, body], i) => <li key={title} className="flex gap-3"><span className="grid h-7 w-7 shrink-0 place-items-center rounded-full bg-krust text-xs font-extrabold text-white">{i + 1}</span><div><p className="text-sm font-extrabold">{title}</p><p className="mt-0.5 text-xs leading-5 text-cocoa">{body}</p></div></li>)}</ol>
+      <p className="mt-4 text-[11px] leading-5 text-cocoa">If the printer is unplugged, Save &amp; print falls back to the normal print window so a receipt is never lost.</p>
+    </section>
     <section className="mt-6 rounded-2xl border border-petal bg-white p-5">
-      <h3 className="text-lg">Set up the counter computer</h3>
+      <h3 className="text-lg">Windows computer (alternative)</h3>
       <ol className="mt-4 space-y-4">{steps.map(([title, body], i) => <li key={title} className="flex gap-3"><span className="grid h-7 w-7 shrink-0 place-items-center rounded-full bg-krust text-xs font-extrabold text-white">{i + 1}</span><div><p className="text-sm font-extrabold">{title}</p><p className="mt-0.5 text-xs leading-5 text-cocoa">{body}</p></div></li>)}</ol>
       <div className="mt-4 rounded-xl bg-ink p-3 text-[11px] text-white"><p className="mb-1.5 font-bold text-white/70">Shortcut target (Windows)</p><code className="block break-all font-mono">{shortcut}</code></div>
       <button onClick={copy} className="action secondary mt-3"><Copy size={14} /> Copy shortcut</button>
